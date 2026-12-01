@@ -638,6 +638,7 @@ function App() {
   const privateTypingTimerRef = useRef(null);
   const privateTypingChatRef = useRef(null);
   const privateTypingLastSentAtRef = useRef(0);
+  const privateTypingRetryTimerRef = useRef(null);
   const privateTypingExpiryTimersRef = useRef(new Map());
   const privateSeenUpdatesRef = useRef(new Map());
   const seenUpdatePendingRef = useRef(new Set());
@@ -648,6 +649,10 @@ function App() {
   useEffect(() => {
     const privateTypingExpiryTimers = privateTypingExpiryTimersRef.current;
     return () => {
+      if (privateTypingRetryTimerRef.current) {
+        window.clearTimeout(privateTypingRetryTimerRef.current);
+        privateTypingRetryTimerRef.current = null;
+      }
       privateTypingExpiryTimers.forEach(timer => window.clearTimeout(timer));
       privateTypingExpiryTimers.clear();
     };
@@ -712,11 +717,26 @@ function App() {
   }, []);
 
   const updatePrivateTyping = useCallback((chatId, isTyping) => {
+    if (privateTypingRetryTimerRef.current) {
+      window.clearTimeout(privateTypingRetryTimerRef.current);
+      privateTypingRetryTimerRef.current = null;
+    }
+
     joinPrivateChat(chatId)
       .then(() => emitPrivateChatAcknowledgement('typing', { chatId, isTyping }))
       .catch(error => {
         console.error('Private typing update failed:', error);
         setNotificationStatus(error.message);
+        if (isTyping && activeChatRef.current?.id === chatId) {
+          privateTypingRetryTimerRef.current = window.setTimeout(() => {
+            privateTypingRetryTimerRef.current = null;
+            joinPrivateChat(chatId)
+              .then(() => emitPrivateChatAcknowledgement('typing', { chatId, isTyping: true }))
+              .catch(retryError => {
+                console.error('Private typing retry failed:', retryError);
+              });
+          }, 500);
+        }
       });
   }, [joinPrivateChat]);
 
