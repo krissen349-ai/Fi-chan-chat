@@ -2433,18 +2433,22 @@ function App() {
                 <h3>{activeChat.name}</h3>
                 <p className="sub-header-info">{activeChat.type === 'group'
                   ? 'Public Room Channel'
-                  : activePeerOnline ? '● Online' : '○ Offline'}</p>
+                  : currentTyping?.isTyping
+                    ? `${currentTyping.user || activeChat.name} is typing...`
+                    : activePeerOnline ? '● Online' : '○ Offline'}</p>
               </div>
             </div>
 
             <div className="chat-messages-box" ref={chatContainerRef}>
               {((messages[activeChat.id] || []).map((msg, index) => {
-                const isMe = msg.senderId === getMyId();
+                const myId = getMyId();
+                const isMe = msg.senderId === myId;
                 const senderProfile = !isMe && msg.senderId !== AI_BOT_ID
                   ? allRegisteredUsers.find(user => user.uid === msg.senderId)
                     || usersList.find(user => user.uid === msg.senderId)
                   : null;
-                const totalSeen = msg.seenBy?.length > 1; 
+                const totalSeen = Array.isArray(msg.seenBy)
+                  && msg.seenBy.some(id => id && id !== myId);
                 const isLatestMessage = index === (messages[activeChat.id] || []).length - 1; 
 
                 const displayTime = msg.timeFormatted || (msg.timestamp ? msg.timestamp : new Date(msg.timestampRaw || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
