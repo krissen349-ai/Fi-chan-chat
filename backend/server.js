@@ -476,7 +476,7 @@ setInterval(() => {
 // 🔌 Socket.IO Event Handlers
 io.on('connection', (socket) => {
     console.log(`User connected: ${socket.id}`);
-    registerPrivateChatSocketHandlers({ socket, users, messages, getPrivateChatParticipants });
+    registerPrivateChatSocketHandlers({ io, socket, users, messages, getPrivateChatParticipants });
 
     if (isMongoConnected()) {
         Gift.find()

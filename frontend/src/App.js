@@ -32,6 +32,8 @@ import {
   setDoc,
   getDoc,
   writeBatch,
+  updateDoc,
+  arrayUnion,
 } from 'firebase/firestore';
 
 const LineIcon = ({ name, size = 19 }) => {
@@ -986,11 +988,11 @@ function App() {
           }
           if (!result.verified) {
             socketUserReadyRef.current = false;
-            setNotificationStatus('Chat server Admin verification failed; push alerts and older temporary private files may be unavailable.');
+            setNotificationStatus('Private chats require Firebase Admin token verification. Configure FIREBASE_SERVICE_ACCOUNT_JSON or application-default credentials on the backend.');
             return;
           }
           socketUserReadyRef.current = true;
-          setNotificationStatus(current => current === 'Chat server Admin verification failed; push alerts and older temporary private files may be unavailable.'
+          setNotificationStatus(current => current === 'Private chats require Firebase Admin token verification. Configure FIREBASE_SERVICE_ACCOUNT_JSON or application-default credentials on the backend.'
             ? ''
             : current);
           if (activeChatRef.current?.type === 'private') {
@@ -1083,27 +1085,49 @@ function App() {
           const pendingKey = `${activeChat.id}:${lastMessage.id}:${myId}`;
           if (seenUpdatePendingRef.current.has(pendingKey)) return;
           seenUpdatePendingRef.current.add(pendingKey);
-          joinPrivateChat(activeChat.id)
-            .then(() => emitPrivateChatAcknowledgement('messageSeen', {
+          const markPrivateMessageSeenInFirestore = async () => {
+            const messageQuery = query(
+              collection(db, 'private_chats', activeChat.id, 'messages'),
+              where('id', '==', lastMessage.id)
+            );
+            const snapshot = await getDocs(messageQuery);
+            if (snapshot.empty) {
+              throw new Error('Could not find this private message in Firestore.');
+            }
+            await Promise.all(snapshot.docs.map(messageDoc => (
+              updateDoc(messageDoc.ref, { seenBy: arrayUnion(myId) })
+            )));
+          };
+
+          Promise.allSettled([
+            joinPrivateChat(activeChat.id).then(() => emitPrivateChatAcknowledgement('messageSeen', {
               chatId: activeChat.id,
               messageId: lastMessage.id
-            }))
-            .then(() => {
-              rememberPrivateSeenUpdate(activeChat.id, lastMessage.id, myId);
-              setMessages(previous => {
-                const currentMessages = previous[activeChat.id] || [];
-                const updatedMessages = currentMessages.map(message => (
-                  message.id === lastMessage.id
-                    ? { ...message, seenBy: Array.from(new Set([...(message.seenBy || []), myId])) }
-                    : message
-                ));
-                return { ...previous, [activeChat.id]: updatedMessages };
-              });
-            })
-            .catch(error => {
+            })),
+            markPrivateMessageSeenInFirestore()
+          ]).then(results => {
+            const successfulUpdate = results.some(result => result.status === 'fulfilled');
+            const failedUpdate = results.find(result => result.status === 'rejected');
+            if (failedUpdate) {
+              const error = failedUpdate.reason instanceof Error
+                ? failedUpdate.reason
+                : new Error('Private message seen status could not be fully synchronized.');
               console.error('Private message seen update failed:', error);
               setNotificationStatus(error.message);
-            })
+            }
+            if (!successfulUpdate) return;
+
+            rememberPrivateSeenUpdate(activeChat.id, lastMessage.id, myId);
+            setMessages(previous => {
+              const currentMessages = previous[activeChat.id] || [];
+              const updatedMessages = currentMessages.map(message => (
+                message.id === lastMessage.id
+                  ? { ...message, seenBy: Array.from(new Set([...(message.seenBy || []), myId])) }
+                  : message
+              ));
+              return { ...previous, [activeChat.id]: updatedMessages };
+            });
+          })
             .finally(() => seenUpdatePendingRef.current.delete(pendingKey));
         } else if (activeChat.type !== 'private') {
           socket.emit("messageSeen", {

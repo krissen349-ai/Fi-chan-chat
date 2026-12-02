@@ -24,6 +24,22 @@ service cloud.firestore {
         && request.auth.uid in participants;
     }
 
+    function isValidPrivateSeenUpdate() {
+      let oldSeenBy = resource.data.get('seenBy', []);
+      let newSeenBy = request.resource.data.get('seenBy', []);
+      return resource.data.senderId != request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seenBy'])
+        && oldSeenBy is list
+        && newSeenBy is list
+        && newSeenBy.hasAll(oldSeenBy)
+        && newSeenBy.size() <= oldSeenBy.size() + 1
+        && request.auth.uid in newSeenBy
+        && (
+          newSeenBy.size() == oldSeenBy.size()
+          || !(request.auth.uid in oldSeenBy)
+        );
+    }
+
     function isPrivateFileChunk(messageId, messageData) {
       return messageId.matches('^fi-file-.*$')
         || messageData.keys().hasAny([
@@ -122,7 +138,10 @@ service cloud.firestore {
       allow update: if isPrivateChatParticipant(chatId)
         && !isPrivateFileChunk(messageId, resource.data)
         && !isPrivateFileChunk(messageId, request.resource.data)
-        && resource.data.senderId == request.auth.uid;
+        && (
+          resource.data.senderId == request.auth.uid
+          || isValidPrivateSeenUpdate()
+        );
 
       allow delete: if isPrivateChatParticipant(chatId)
         && (

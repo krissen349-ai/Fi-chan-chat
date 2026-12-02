@@ -1,4 +1,4 @@
-function registerPrivateChatSocketHandlers({ socket, users, messages, getPrivateChatParticipants }) {
+function registerPrivateChatSocketHandlers({ io, socket, users, messages, getPrivateChatParticipants }) {
   socket.on('typing', (data = {}, acknowledge) => {
     if (typeof data.chatId !== 'string' || !data.chatId.includes('--')) return;
 
@@ -9,11 +9,14 @@ function registerPrivateChatSocketHandlers({ socket, users, messages, getPrivate
       return acknowledge?.({ ok: false, error: 'Join this private chat as a verified participant first.' });
     }
 
-    socket.to(data.chatId).emit('user_typing', {
-      chatId: data.chatId,
-      username: user.username || 'User',
-      isTyping: Boolean(data.isTyping)
-    });
+    participants
+      .filter(uid => uid !== user.verifiedUid)
+      .forEach(uid => io.to(uid).emit('user_typing', {
+        chatId: data.chatId,
+        username: user.username || 'User',
+        userId: user.verifiedUid,
+        isTyping: Boolean(data.isTyping)
+      }));
     acknowledge?.({ ok: true });
   });
 
@@ -33,11 +36,11 @@ function registerPrivateChatSocketHandlers({ socket, users, messages, getPrivate
       if (!seenBy.includes(user.verifiedUid)) targetMessage.seenBy = [...seenBy, user.verifiedUid];
     }
 
-    socket.to(chatId).emit('userSeenUpdate', {
+    participants.forEach(uid => io.to(uid).emit('userSeenUpdate', {
       chatId,
       messageId,
       userId: user.verifiedUid
-    });
+    }));
     acknowledge?.({ ok: true });
   });
 }

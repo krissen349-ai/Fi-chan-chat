@@ -5,6 +5,15 @@ const { registerPrivateChatSocketHandlers } = require('./privateChatSocketHandle
 const createSocket = ({ user, rooms = [] } = {}) => {
   const listeners = {};
   const emissions = [];
+  const io = {
+    to(room) {
+      return {
+        emit(eventName, data) {
+          emissions.push({ room, eventName, data });
+        }
+      };
+    }
+  };
   const socket = {
     id: 'socket-a',
     rooms: new Set(['socket-a', ...rooms]),
@@ -23,6 +32,7 @@ const createSocket = ({ user, rooms = [] } = {}) => {
   const messages = {};
 
   registerPrivateChatSocketHandlers({
+    io,
     socket,
     users,
     messages,
@@ -35,7 +45,7 @@ const createSocket = ({ user, rooms = [] } = {}) => {
   return { listeners, emissions, messages, socket };
 };
 
-test('private typing relays only to its joined room using verified identity', () => {
+test('private typing relays to the other participant UID room using verified identity', () => {
   const chatId = 'uid-a--uid-b';
   const { listeners, emissions } = createSocket({
     user: { verifiedUid: 'uid-a', username: 'Verified Alice' },
@@ -50,9 +60,9 @@ test('private typing relays only to its joined room using verified identity', ()
 
   assert.deepEqual(acknowledgement, { ok: true });
   assert.deepEqual(emissions, [{
-    room: chatId,
+    room: 'uid-b',
     eventName: 'user_typing',
-    data: { chatId, username: 'Verified Alice', isTyping: true }
+    data: { chatId, username: 'Verified Alice', userId: 'uid-a', isTyping: true }
   }]);
 });
 
@@ -91,7 +101,11 @@ test('private seen receipts use verified UID and acknowledge the sender', () => 
   assert.deepEqual(acknowledgement, { ok: true });
   assert.deepEqual(messages[chatId][0].seenBy, ['uid-b', 'uid-a']);
   assert.deepEqual(emissions, [{
-    room: chatId,
+    room: 'uid-a',
+    eventName: 'userSeenUpdate',
+    data: { chatId, messageId: 'message-1', userId: 'uid-a' }
+  }, {
+    room: 'uid-b',
     eventName: 'userSeenUpdate',
     data: { chatId, messageId: 'message-1', userId: 'uid-a' }
   }]);
