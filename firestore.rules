@@ -21,7 +21,29 @@ service cloud.firestore {
         && participants[0].size() > 0
         && participants[1].size() > 0
         && participants[0] != participants[1]
+        && participants[0] < participants[1]
         && request.auth.uid in participants;
+    }
+
+    function areMutualFriends(firstUid, secondUid) {
+      let firstDirectory = get(
+        /databases/$(database)/documents/user_directory/$(firstUid)
+      ).data;
+      let secondDirectory = get(
+        /databases/$(database)/documents/user_directory/$(secondUid)
+      ).data;
+      return firstDirectory != null
+        && secondDirectory != null
+        && firstDirectory.get('friends', []) is list
+        && secondDirectory.get('friends', []) is list
+        && secondUid in firstDirectory.get('friends', [])
+        && firstUid in secondDirectory.get('friends', []);
+    }
+
+    function isFriendPrivateChatParticipant(chatId) {
+      let participants = chatId.split('--');
+      return isPrivateChatParticipant(chatId)
+        && areMutualFriends(participants[0], participants[1]);
     }
 
     function isValidPrivateSeenUpdate() {
@@ -110,6 +132,14 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /user_directory/{uid} {
+      allow read, write: if false;
+    }
+
+    match /user_id_index/{userId} {
+      allow read, write: if false;
+    }
+
     match /groups/{groupId} {
       allow read: if signedIn();
 
@@ -121,9 +151,9 @@ service cloud.firestore {
     }
 
     match /private_chats/{chatId}/messages/{messageId} {
-      allow read: if isPrivateChatParticipant(chatId);
+      allow read: if isFriendPrivateChatParticipant(chatId);
 
-      allow create: if isPrivateChatParticipant(chatId)
+      allow create: if isFriendPrivateChatParticipant(chatId)
         && (
           isValidPrivateFileChunk(messageId)
           || (
@@ -135,7 +165,7 @@ service cloud.firestore {
           )
         );
 
-      allow update: if isPrivateChatParticipant(chatId)
+      allow update: if isFriendPrivateChatParticipant(chatId)
         && !isPrivateFileChunk(messageId, resource.data)
         && !isPrivateFileChunk(messageId, request.resource.data)
         && (
@@ -143,7 +173,7 @@ service cloud.firestore {
           || isValidPrivateSeenUpdate()
         );
 
-      allow delete: if isPrivateChatParticipant(chatId)
+      allow delete: if isFriendPrivateChatParticipant(chatId)
         && (
           (resource.data.keys().hasAny(['_fiUploadChunk'])
             && resource.data._fiUploadChunk == true
