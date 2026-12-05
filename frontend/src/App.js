@@ -503,6 +503,17 @@ function App() {
   const [usersList, setUsersList] = useState([]);
   const [groupsList, setGroupsList] = useState([]);
   const [allRegisteredUsers, setAllRegisteredUsers] = useState([]);
+  const [myUserId, setMyUserId] = useState('');
+  const [copiedUserId, setCopiedUserId] = useState(false);
+  const [friendsList, setFriendsList] = useState([]);
+  const [incomingRequests, setIncomingRequests] = useState([]);
+  const [searchUserIdInput, setSearchUserIdInput] = useState('');
+  const [searchResultUser, setSearchResultUser] = useState(null);
+  const [friendFeedback, setFriendFeedback] = useState('');
+  const [friendDirectoryStatus, setFriendDirectoryStatus] = useState('');
+  const [isSearchingUser, setIsSearchingUser] = useState(false);
+  const registeredUsersRef = useRef(allRegisteredUsers);
+  registeredUsersRef.current = allRegisteredUsers;
 
   useEffect(() => {
     if (!isLoggedIn || !auth.currentUser) return;
@@ -539,6 +550,21 @@ function App() {
 
     return () => unsubscribe();
   }, [isLoggedIn]);
+
+  useEffect(() => {
+    if (!allRegisteredUsers.length) return;
+    const profilesByUid = new Map(allRegisteredUsers.map(user => [user.uid, user]));
+    setFriendsList(previous => previous.map(friend => {
+      const profile = profilesByUid.get(friend.uid);
+      return profile
+        ? { ...friend, ...profile, userId: friend.userId, online: friend.online }
+        : friend;
+    }));
+    setIncomingRequests(previous => previous.map(request => {
+      const profile = profilesByUid.get(request.uid);
+      return profile ? { ...request, ...profile, uid: request.uid } : request;
+    }));
+  }, [allRegisteredUsers]);
 
   useEffect(() => {
     if (!isLoggedIn) return;
@@ -1002,6 +1028,12 @@ function App() {
         } else {
           setIsLoggedIn(false);
           setCurrentUser(null);
+          setMyUserId('');
+          setFriendsList([]);
+          setIncomingRequests([]);
+          setSearchResultUser(null);
+          setFriendFeedback('');
+          setFriendDirectoryStatus('');
           del('chat_active_chat');
         }
       } catch (err) {
@@ -1034,10 +1066,13 @@ function App() {
           }
           if (!result.verified) {
             socketUserReadyRef.current = false;
+            setMyUserId('');
             setNotificationStatus('Private chats require Firebase Admin token verification. Configure FIREBASE_SERVICE_ACCOUNT_JSON or application-default credentials on the backend.');
             return;
           }
           socketUserReadyRef.current = true;
+          setMyUserId(result.userId || '');
+          setFriendDirectoryStatus(result.directoryError || '');
           setNotificationStatus(current => current === 'Private chats require Firebase Admin token verification. Configure FIREBASE_SERVICE_ACCOUNT_JSON or application-default credentials on the backend.'
             ? ''
             : current);
@@ -1312,6 +1347,33 @@ function App() {
     triggerInAppAlert(notif);
   };
 
+  const handleFriendStateUpdated = (payload = {}) => {
+    const profilesByUid = new Map(registeredUsersRef.current.map(user => [user.uid, user]));
+    if (typeof payload.userId === 'string') setMyUserId(payload.userId);
+    if (Array.isArray(payload.friends)) {
+      setFriendsList(payload.friends.map(friend => ({
+        ...profilesByUid.get(friend.uid),
+        ...friend
+      })));
+    }
+    if (Array.isArray(payload.incomingRequests)) {
+      setIncomingRequests(payload.incomingRequests.map(request => ({
+        ...profilesByUid.get(request.uid),
+        ...request
+      })));
+    }
+    setSearchResultUser(previous => {
+      if (!previous) return previous;
+      return {
+        ...previous,
+        isAlreadyFriend: payload.friends?.some(friend => friend.uid === previous.uid) || false,
+        isPendingIn: payload.incomingRequests?.some(request => request.uid === previous.uid) || false,
+        isPendingOut: payload.outgoingRequests?.includes(previous.uid) || false
+      };
+    });
+    if (typeof payload.error === 'string') setFriendDirectoryStatus(payload.error);
+  };
+
   const handleMessageReactionUpdated = ({ chatId, messageId, reactions }) => {
     if (typeof chatId !== 'string' || typeof messageId !== 'string') return;
     setMessages(previous => {
@@ -1355,6 +1417,7 @@ function App() {
   socket.on("message_deleted", handleMessageDeleted);
   socket.on("push_notification", handlePushNotification);
   socket.on("message_reaction_updated", handleMessageReactionUpdated);
+  socket.on("friend_state_updated", handleFriendStateUpdated);
 
   // Game Socket Listeners
   socket.on("receive_game_invite", handleReceiveGameInvite);
@@ -1374,6 +1437,7 @@ function App() {
     socket.off("message_deleted", handleMessageDeleted);
     socket.off("push_notification", handlePushNotification);
     socket.off("message_reaction_updated", handleMessageReactionUpdated);
+    socket.off("friend_state_updated", handleFriendStateUpdated);
 
     // Game Listeners Cleanup
     socket.off("receive_game_invite", handleReceiveGameInvite);
@@ -1600,6 +1664,7 @@ function App() {
   const openAlertChat = () => {
     const chatId = pushNotificationAlert?.chatId;
     if (chatId) selectChatById(chatId);
+    else if (pushNotificationAlert?.type?.startsWith('FRIEND_')) setActiveTab('friends');
     dismissPushAlert();
   };
 
@@ -2181,6 +2246,67 @@ function App() {
     }
   };
 
+  const handleCopyMyUserId = async () => {
+    if (!myUserId) {
+      setFriendDirectoryStatus('Your permanent User ID is not available yet. Reconnect and try again.');
+      return;
+    }
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard access is unavailable in this browser.');
+      await navigator.clipboard.writeText(myUserId);
+      setCopiedUserId(true);
+      window.setTimeout(() => setCopiedUserId(false), 1800);
+    } catch (error) {
+      setFriendDirectoryStatus(error.message || 'Could not copy your User ID.');
+    }
+  };
+
+  const handleSearchByUserId = event => {
+    event.preventDefault();
+    const targetUserId = searchUserIdInput.trim().toUpperCase();
+    if (!targetUserId) {
+      setFriendFeedback('Enter a User ID to search.');
+      return;
+    }
+    setFriendFeedback('');
+    setSearchResultUser(null);
+    setIsSearchingUser(true);
+    socket.timeout(5000).emit('search_user_by_id', { targetUserId }, (error, result) => {
+      setIsSearchingUser(false);
+      if (error || !result?.ok) {
+        setFriendFeedback(result?.error || 'Could not search right now. Please try again.');
+        return;
+      }
+      setSearchResultUser(result.user);
+    });
+  };
+
+  const handleSendFriendRequest = targetUserId => {
+    setFriendFeedback('');
+    socket.timeout(5000).emit('send_friend_request', { targetUserId }, (error, result) => {
+      if (error || !result?.ok) {
+        setFriendFeedback(result?.error || 'Could not send friend request. Please retry.');
+        return;
+      }
+      setFriendFeedback(result.message || 'Friend request sent.');
+      setSearchResultUser(previous => (
+        previous?.userId === targetUserId
+          ? { ...previous, isPendingOut: true }
+          : previous
+      ));
+    });
+  };
+
+  const handleRespondFriendRequest = (fromUid, accept) => {
+    socket.timeout(5000).emit('respond_friend_request', { fromUid, accept }, (error, result) => {
+      if (error || !result?.ok) {
+        setFriendFeedback(result?.error || 'Could not update the friend request. Please retry.');
+        return;
+      }
+      setFriendFeedback(accept ? 'Friend request accepted. Private chat is now available.' : 'Friend request declined.');
+    });
+  };
+
   const handleLogout = async () => {
     try { localStorage.removeItem('chat_active_chat'); } catch(e){}
     if (pushTokenRef.current) {
@@ -2481,7 +2607,7 @@ function App() {
               background: 'transparent',
               color: 'inherit',
               textAlign: 'left',
-              cursor: pushNotificationAlert.chatId ? 'pointer' : 'default'
+              cursor: pushNotificationAlert.chatId || pushNotificationAlert.type?.startsWith('FRIEND_') ? 'pointer' : 'default'
             }}
           >
             <span style={{ fontSize: '20px' }}>🔔</span>
@@ -2536,7 +2662,7 @@ function App() {
 
         <div className="tab-menu">
           <button className={activeTab === 'rooms' ? 'active' : ''} onClick={() => setActiveTab('rooms')}>👤 Rooms ({groupsList.length + 1})</button>
-          <button className={activeTab === 'friends' ? 'active' : ''} onClick={() => setActiveTab('friends')}>👥 Friends ({allRegisteredUsers.length || usersList.length})</button>
+          <button className={activeTab === 'friends' ? 'active' : ''} onClick={() => setActiveTab('friends')}>👥 Friends ({friendsList.length})</button>
           <button className={activeTab === 'profile' ? 'active' : ''} onClick={() => {
             setActiveTab('profile');
             setEditUsername(currentUser?.username || '');
@@ -2584,29 +2710,94 @@ function App() {
 
           {activeTab === 'friends' && (
             <div className="list-container animate-fade">
-              {(allRegisteredUsers.length > 0 ? allRegisteredUsers : usersList).length === 0 ? (
-                <p className="empty-msg">No other users online or registered yet.</p>
-              ) : (
-                (allRegisteredUsers.length > 0 ? allRegisteredUsers : usersList).map(user => {
-                  const isOnline = usersList.some(onlineUser => onlineUser.uid === user.uid && onlineUser.online);
+              <section className="friend-search-box">
+                <h3 className="friend-search-title">Search by permanent User ID</h3>
+                <form className="friend-search-form" onSubmit={handleSearchByUserId}>
+                  <input
+                    className="friend-search-input"
+                    type="text"
+                    value={searchUserIdInput}
+                    onChange={event => setSearchUserIdInput(event.target.value)}
+                    placeholder="FC-XXXX-XXXX-XXXX"
+                    aria-label="Friend User ID"
+                    autoComplete="off"
+                  />
+                  <button className="friend-request-btn" type="submit" disabled={isSearchingUser}>
+                    {isSearchingUser ? 'Searching…' : 'Search'}
+                  </button>
+                </form>
+                {friendFeedback && <p className="friend-search-feedback" role="status">{friendFeedback}</p>}
+                {friendDirectoryStatus && <p className="friend-search-feedback" role="status">{friendDirectoryStatus}</p>}
+                {searchResultUser && (
+                  <div className="friend-request-card">
+                    <div className="friend-request-text">
+                      <strong>{searchResultUser.username}</strong>
+                      <div className="friend-result-id">{searchResultUser.userId}</div>
+                    </div>
+                    {searchResultUser.isAlreadyFriend ? (
+                      <span className="online-tag">Friends ✓</span>
+                    ) : searchResultUser.isPendingOut ? (
+                      <span className="offline-tag">Requested</span>
+                    ) : searchResultUser.isPendingIn ? (
+                      <div className="friend-request-actions">
+                        <button className="req-accept-btn" type="button" onClick={() => handleRespondFriendRequest(searchResultUser.uid, true)}>Accept</button>
+                        <button className="req-decline-btn" type="button" onClick={() => handleRespondFriendRequest(searchResultUser.uid, false)}>Decline</button>
+                      </div>
+                    ) : (
+                      <button
+                        className="friend-request-btn"
+                        type="button"
+                        onClick={() => handleSendFriendRequest(searchResultUser.userId)}
+                      >
+                        Add Friend
+                      </button>
+                    )}
+                  </div>
+                )}
+              </section>
 
-                  return (
-                    <div 
-                      key={user.uid || user.id} 
-                      className="chat-item-row" 
-                      onClick={() => setShowProfileModal(user)}
-                    >
-                      <UploadedMedia as="img" className="avatar-icon" mediaUrl={user.pfp} alt="" onError={(e) => { e.target.src = 'https://api.dicebear.com/7.x/adventurer/svg?seed=fallback'; }} />
-                      <div className="item-details">
-                        <h4>{user.username}</h4>
-                        <p className={isOnline ? "online-tag" : "offline-tag"}>
-                          {isOnline ? "● Online" : "○ Offline"}
-                        </p>
+              {incomingRequests.length > 0 && (
+                <section className="friend-requests-section">
+                  <h3 className="friend-section-label">Friend Requests ({incomingRequests.length})</h3>
+                  {incomingRequests.map(request => (
+                    <div key={request.uid} className="friend-request-card">
+                      <div className="friend-request-text">
+                        <strong>{request.username || 'Fi-chan user'}</strong>
+                      </div>
+                      <div className="friend-request-actions">
+                        <button className="req-accept-btn" type="button" onClick={() => handleRespondFriendRequest(request.uid, true)}>Accept</button>
+                        <button className="req-decline-btn" type="button" onClick={() => handleRespondFriendRequest(request.uid, false)}>Decline</button>
                       </div>
                     </div>
-                  );
-                })
+                  ))}
+                </section>
               )}
+
+              <h3 className="friend-section-label friend-list-heading">Your Friends ({friendsList.length})</h3>
+              {friendsList.length === 0 ? (
+                <p className="empty-msg">No friends yet. Search for someone by User ID to send a request.</p>
+              ) : friendsList.map(friend => {
+                const isOnline = usersList.some(user => user.uid === friend.uid && user.online);
+                return (
+                  <div
+                    key={friend.uid}
+                    className="chat-item-row"
+                    onClick={() => setShowProfileModal(friend)}
+                  >
+                    <UploadedMedia
+                      as="img"
+                      className="avatar-icon"
+                      mediaUrl={friend.pfp}
+                      alt=""
+                      onError={event => { event.target.src = 'https://api.dicebear.com/7.x/adventurer/svg?seed=fallback'; }}
+                    />
+                    <div className="item-details">
+                      <h4>{friend.username || 'Friend'}</h4>
+                      <p className={isOnline ? 'online-tag' : 'offline-tag'}>{isOnline ? '● Online' : '○ Offline'}</p>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -2672,6 +2863,20 @@ function App() {
                   <UploadedMedia mediaUrl={currentUser.pfp} alt="profile" className="large-pfp" onError={(e) => { e.target.src = 'https://api.dicebear.com/7.x/adventurer/svg?seed=fallback'; }} />
                   <h3>{currentUser.username}</h3>
                   <p className="bio-text">"{currentUser.bio}"</p>
+                  <div className="permanent-id-card">
+                    <div className="permanent-id-header">
+                      <span>Your User ID</span>
+                      <span>Permanent</span>
+                    </div>
+                    <div className="permanent-id-row">
+                      <code className="permanent-id-code">{myUserId || 'Connecting…'}</code>
+                      <button type="button" className="copy-id-btn" onClick={handleCopyMyUserId}>
+                        {copiedUserId ? 'Copied ✓' : 'Copy'}
+                      </button>
+                    </div>
+                    <p className="permanent-id-note">This ID stays with your account and cannot be changed.</p>
+                    {friendDirectoryStatus && <p className="friend-search-feedback" role="status">{friendDirectoryStatus}</p>}
+                  </div>
                   <button className="edit-profile-btn" onClick={() => {
                     setIsEditingProfile(true);
                     setEditUsername(currentUser.username);

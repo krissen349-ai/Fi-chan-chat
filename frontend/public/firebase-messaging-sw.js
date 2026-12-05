@@ -23,10 +23,12 @@ messaging.onBackgroundMessage((payload) => {
     icon: data.icon || '/fi-chan-logo.png',
     tag: data.messageId || data.chatId || 'fi-chan-message',
     renotify: true,
-    actions: [
-      { action: 'like', title: '👍 Like' },
-      { action: 'reply', title: '💬 Reply' }
-    ],
+    actions: data.chatId && data.messageId
+      ? [
+        { action: 'like', title: '👍 Like' },
+        { action: 'reply', title: '💬 Reply' }
+      ]
+      : [],
     data: {
       url: data.url || '/',
       chatId: data.chatId || '',

@@ -69,6 +69,199 @@ body {
 .create-group-trigger { width: 100%; padding: 10px; background: #1f1f24; border: 1px dashed #444; border-radius: 8px; color: var(--instagram-blue); margin-bottom: 10px; cursor: pointer; }
 body.light-theme .create-group-trigger { background: #e5e5ea; }
 
+.permanent-id-card {
+  margin: 14px 0;
+  padding: 12px 14px;
+  border: 1px solid rgba(168, 85, 247, 0.35);
+  border-radius: 14px;
+  background: rgba(139, 92, 246, 0.12);
+  text-align: left;
+}
+
+.permanent-id-header,
+.permanent-id-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.permanent-id-header {
+  margin-bottom: 6px;
+  color: #c4b5fd;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.permanent-id-code {
+  min-width: 0;
+  overflow: hidden;
+  padding: 6px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.6);
+  color: #f5f3ff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  user-select: all;
+}
+
+.copy-id-btn,
+.friend-request-btn {
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #8b5cf6, #ec4899);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.copy-id-btn { padding: 6px 11px; }
+.friend-request-btn { min-height: 36px; padding: 0 13px; }
+.copy-id-btn:disabled,
+.friend-request-btn:disabled { cursor: not-allowed; opacity: 0.6; }
+
+.permanent-id-note {
+  margin-top: 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.friend-search-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.friend-search-title {
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.friend-search-form {
+  display: flex;
+  gap: 8px;
+}
+
+.friend-search-input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  outline: none;
+  background: var(--bg-primary);
+  color: var(--text-main);
+  font-size: 12.5px;
+}
+
+.friend-search-input:focus { border-color: #a855f7; }
+
+.friend-search-feedback {
+  color: #c4b5fd;
+  font-size: 11.5px;
+}
+
+.friend-result-id {
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.friend-requests-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.friend-section-label {
+  padding: 0 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.friend-list-heading { margin: 0 4px 6px; }
+
+.friend-request-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid rgba(139, 92, 246, 0.3);
+  border-radius: 12px;
+  background: rgba(139, 92, 246, 0.12);
+}
+
+.friend-request-text {
+  min-width: 0;
+  color: var(--text-main);
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.friend-request-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.req-accept-btn,
+.req-decline-btn {
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.req-accept-btn {
+  border: 0;
+  background: #22c55e;
+  color: #052e16;
+}
+
+.req-decline-btn {
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+}
+
+body.light-theme .permanent-id-card,
+body.light-theme .friend-search-box,
+body.light-theme .friend-request-card {
+  background: rgba(255, 255, 255, 0.88);
+}
+
+body.light-theme .permanent-id-header,
+body.light-theme .friend-search-title,
+body.light-theme .friend-request-text { color: #1f2937; }
+
+body.light-theme .permanent-id-code,
+body.light-theme .friend-search-input {
+  border-color: #d1d5db;
+  background: #f3f4f6;
+  color: #111827;
+}
+
 .chat-item-row { display: flex; align-items: center; gap: 15px; padding: 12px; border-radius: 10px; cursor: pointer; transition: background 0.2s; }
 .chat-item-row:hover, .chat-item-row.selected { background: rgba(255,255,255,0.05); }
 body.light-theme .chat-item-row:hover, body.light-theme .chat-item-row.selected { background: #e5e5ea; }
