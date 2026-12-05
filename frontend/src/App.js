@@ -485,6 +485,7 @@ function App() {
   const [showPassword, setShowPassword] = useState(false);
   
   const [pushNotificationAlert, setPushNotificationAlert] = useState(null);
+  const [pendingPushAction, setPendingPushAction] = useState(null);
   const [notificationStatus, setNotificationStatus] = useState('');
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
   const [activeTab, setActiveTab] = useState(() => localStorage.getItem('chat_active_tab') || 'rooms'); 
@@ -630,12 +631,57 @@ function App() {
   const [showMicErrorModal, setShowMicErrorModal] = useState(false); 
   const [isAiThinking, setIsAiThinking] = useState(false);
   const timerRef = useRef(null);
+  const messageInputRef = useRef(null);
   const pushTokenRef = useRef(null);
   const socketUserReadyRef = useRef(false);
   const currentUserRef = useRef(currentUser);
   currentUserRef.current = currentUser;
   const activeChatRef = useRef(activeChat);
   activeChatRef.current = activeChat;
+
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    const handlePushActionMessage = (event) => {
+      if (event.data?.type === 'PUSH_NOTIFICATION_ACTION') {
+        setPendingPushAction(event.data);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', handlePushActionMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', handlePushActionMessage);
+  }, []);
+
+  const pushAlertTimerRef = useRef(null);
+  const dismissPushAlert = useCallback(() => {
+    if (pushAlertTimerRef.current) {
+      window.clearTimeout(pushAlertTimerRef.current);
+      pushAlertTimerRef.current = null;
+    }
+    setPushNotificationAlert(null);
+  }, []);
+  const triggerInAppAlert = useCallback((alertData) => {
+    if (pushAlertTimerRef.current) {
+      window.clearTimeout(pushAlertTimerRef.current);
+    }
+    setPushNotificationAlert(alertData);
+    pushAlertTimerRef.current = window.setTimeout(() => {
+      setPushNotificationAlert(null);
+      pushAlertTimerRef.current = null;
+    }, 4000);
+  }, []);
+
+  useEffect(() => () => {
+    if (pushAlertTimerRef.current) {
+      window.clearTimeout(pushAlertTimerRef.current);
+      pushAlertTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeChat?.id && pushNotificationAlert?.chatId === activeChat.id) {
+      dismissPushAlert();
+    }
+  }, [activeChat?.id, pushNotificationAlert?.chatId, dismissPushAlert]);
+
   const privateChatRoomRef = useRef({ chatId: null, joined: false, promise: null });
   const privateTypingTimerRef = useRef(null);
   const privateTypingChatRef = useRef(null);
@@ -1035,7 +1081,20 @@ function App() {
           {
             body: data.body || 'You received a new message.',
             icon: data.icon || '/fi-chan-logo.png',
-            data: { url: data.url || '/', chatId: data.chatId || '' }
+            tag: data.messageId || data.chatId || 'fi-chan-message',
+            renotify: true,
+            actions: [
+              { action: 'like', title: '👍 Like' },
+              { action: 'reply', title: '💬 Reply' }
+            ],
+            data: {
+              url: data.url || '/',
+              chatId: data.chatId || '',
+              messageId: data.messageId || '',
+              senderId: data.senderId || '',
+              senderName: data.senderName || data.title || 'New message',
+              body: data.body || ''
+            }
           }
         ));
       });
@@ -1159,9 +1218,10 @@ function App() {
       if (data.message.senderId !== auth.currentUser?.uid &&
           (document.visibilityState !== 'visible' || activeChatRef.current?.id !== data.chatId)) {
         const preview = data.message.text || (data.message.fileType ? `Sent ${data.message.fileType}` : 'Sent an attachment');
-        setPushNotificationAlert({
+        triggerInAppAlert({
           title: data.message.senderName || 'New message',
-          message: preview
+          message: preview,
+          chatId: data.chatId
         });
       }
       setMessages(prev => {
@@ -1249,8 +1309,18 @@ function App() {
   };
 
   const handlePushNotification = (notif) => {
-    setPushNotificationAlert(notif);
-    setTimeout(() => setPushNotificationAlert(null), 4000);
+    triggerInAppAlert(notif);
+  };
+
+  const handleMessageReactionUpdated = ({ chatId, messageId, reactions }) => {
+    if (typeof chatId !== 'string' || typeof messageId !== 'string') return;
+    setMessages(previous => {
+      const currentMessages = previous[chatId] || [];
+      const updatedMessages = currentMessages.map(message => (
+        message.id === messageId ? { ...message, reactions } : message
+      ));
+      return { ...previous, [chatId]: updatedMessages };
+    });
   };
 
   // 🎮 Game Handlers
@@ -1284,6 +1354,7 @@ function App() {
   socket.on("userSeenUpdate", handleUserSeenUpdate);
   socket.on("message_deleted", handleMessageDeleted);
   socket.on("push_notification", handlePushNotification);
+  socket.on("message_reaction_updated", handleMessageReactionUpdated);
 
   // Game Socket Listeners
   socket.on("receive_game_invite", handleReceiveGameInvite);
@@ -1302,6 +1373,7 @@ function App() {
     socket.off("userSeenUpdate", handleUserSeenUpdate);
     socket.off("message_deleted", handleMessageDeleted);
     socket.off("push_notification", handlePushNotification);
+    socket.off("message_reaction_updated", handleMessageReactionUpdated);
 
     // Game Listeners Cleanup
     socket.off("receive_game_invite", handleReceiveGameInvite);
@@ -1310,7 +1382,7 @@ function App() {
     socket.off("game_invite_error", handleGameInviteError);
     socket.off("game_invite_sent", handleGameInviteSent);
   };
-}, [rememberPrivateSeenUpdate]);
+}, [rememberPrivateSeenUpdate, triggerInAppAlert]);
 
   useEffect(() => {
     if (!activeChat || !auth.currentUser) return;
@@ -1494,45 +1566,136 @@ function App() {
     set('chat_active_chat', chatObj).catch(err => console.error("IDB Set Error:", err));
   }, [setActiveChat, joinPrivateChat]);
 
+  const selectChatById = useCallback((chatId) => {
+    if (typeof chatId !== 'string' || !chatId) return null;
+    const participantIds = chatId.split('--');
+    if (participantIds.length === 2) {
+      const peerUid = participantIds.find(uid => uid !== auth.currentUser?.uid);
+      const peer = allRegisteredUsers.find(user => user.uid === peerUid)
+        || usersList.find(user => user.uid === peerUid);
+      const chat = {
+        id: chatId,
+        name: peer?.username || 'Direct chat',
+        type: 'private',
+        userObj: peer || { uid: peerUid }
+      };
+      selectChat(chat);
+      return chat;
+    }
+
+    const group = groupsList.find(item => item.id === chatId);
+    if (group) {
+      const chat = { id: group.id, name: group.name, type: 'group' };
+      selectChat(chat);
+      return chat;
+    }
+    if (chatId === 'global' || chatId === 'global-group') {
+      const chat = { id: chatId, name: 'Global Group', type: 'group' };
+      selectChat(chat);
+      return chat;
+    }
+    return null;
+  }, [allRegisteredUsers, groupsList, selectChat, usersList]);
+
+  const openAlertChat = () => {
+    const chatId = pushNotificationAlert?.chatId;
+    if (chatId) selectChatById(chatId);
+    dismissPushAlert();
+  };
+
   useEffect(() => {
     if (!isLoggedIn || !('serviceWorker' in navigator)) return;
 
-    const openChat = (chatId) => {
-      if (!chatId) return;
-      const participantIds = chatId.split('--');
-      if (participantIds.length === 2) {
-        const peerUid = participantIds.find(uid => uid !== auth.currentUser?.uid);
-        const peer = allRegisteredUsers.find(user => user.uid === peerUid) ||
-          usersList.find(user => user.uid === peerUid);
-        selectChat({
-          id: chatId,
-          name: peer?.username || 'Direct chat',
-          type: 'private',
-          userObj: peer || { uid: peerUid }
-        });
-        return;
-      }
-
-      const group = groupsList.find(item => item.id === chatId);
-      if (group) selectChat({ id: group.id, name: group.name, type: 'group' });
-    };
-
     const handleServiceWorkerMessage = (event) => {
-      if (event.data?.type === 'OPEN_CHAT') openChat(event.data.chatId);
+      if (event.data?.type === 'OPEN_CHAT') selectChatById(event.data.chatId);
     };
     navigator.serviceWorker.addEventListener('message', handleServiceWorkerMessage);
 
     const params = new URLSearchParams(window.location.search);
     const chatId = params.get('chatId');
-    if (chatId) {
-      openChat(chatId);
+    const action = params.get('pushAction');
+    if (action) {
+      setPendingPushAction({
+        action,
+        chatId: chatId || '',
+        messageId: params.get('messageId') || '',
+        senderId: params.get('senderId') || ''
+      });
+    } else if (chatId) {
+      selectChatById(chatId);
+    }
+    if (chatId || action) {
       params.delete('chatId');
+      params.delete('pushAction');
+      params.delete('messageId');
+      params.delete('senderId');
       const query = params.toString();
       window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
     }
 
     return () => navigator.serviceWorker.removeEventListener('message', handleServiceWorkerMessage);
-  }, [isLoggedIn, allRegisteredUsers, usersList, groupsList, selectChat]);
+  }, [isLoggedIn, selectChatById]);
+
+  useEffect(() => {
+    if (!isLoggedIn || !pendingPushAction) return;
+    const { action, chatId, messageId, senderId, senderName, body } = pendingPushAction;
+    setPendingPushAction(null);
+
+    const processPushAction = async () => {
+      if (action === 'like') {
+        if (!chatId || !messageId || !senderId || !auth.currentUser) {
+          throw new Error('This notification does not contain a valid message to like.');
+        }
+        const idToken = await auth.currentUser.getIdToken();
+        const response = await fetch(`${getBackendBaseUrl()}/api/push/like`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`
+          },
+          body: JSON.stringify({ chatId, messageId, senderId })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || 'Could not like this message.');
+        return;
+      }
+
+      if (action === 'reply') {
+        const selectedChat = selectChatById(chatId);
+        if (selectedChat?.type !== 'private' || !messageId) {
+          throw new Error('Could not open this private message to reply.');
+        }
+
+        const replyQuery = query(
+          collection(db, 'private_chats', chatId, 'messages'),
+          where('id', '==', messageId)
+        );
+        const replySnapshot = await getDocs(replyQuery);
+        const targetMessage = replySnapshot.docs
+          .map(messageDoc => messageDoc.data())
+          .find(message => message.senderId === senderId);
+        if (!targetMessage) {
+          throw new Error('The original message is no longer available to reply to.');
+        }
+        setReplyToMsg({
+          id: messageId,
+          senderName: targetMessage.senderName || senderName || 'User',
+          text: targetMessage.text || (targetMessage.fileType ? 'Attachment' : body || 'Message'),
+          senderId,
+          fromPush: true
+        });
+        window.setTimeout(() => messageInputRef.current?.focus(), 0);
+      }
+    };
+
+    processPushAction().catch(error => {
+      console.error('Notification action failed:', error);
+      triggerInAppAlert({
+        title: action === 'like' ? 'Like failed' : 'Reply could not be opened',
+        message: error.message
+      });
+    });
+  }, [isLoggedIn, pendingPushAction, selectChatById, triggerInAppAlert]);
 
   const handleReaction = (messageId, emoji) => {
     if (!activeChat) return;
@@ -1712,6 +1875,50 @@ function App() {
     };
 
     const textToSend = typedMessage;
+    const replyTarget = replyToMsg;
+
+    if (activeChat.type === 'private' && replyTarget?.fromPush) {
+      setTypedMessage('');
+      setReplyToMsg(null);
+      setShowEmojiPicker(false);
+      try {
+        const user = auth.currentUser;
+        if (!user) throw new Error('Sign in again before sending this reply.');
+        const idToken = await user.getIdToken();
+        const response = await fetch(`${getBackendBaseUrl()}/api/push/reply`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`
+          },
+          body: JSON.stringify({
+            chatId: activeChat.id,
+            messageId: replyTarget.id,
+            senderId: replyTarget.senderId,
+            replyId: msgId,
+            text: textToSend
+          })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || 'Could not send this reply.');
+        setMessages(previous => {
+          const currentMessages = previous[activeChat.id] || [];
+          if (currentMessages.some(message => message.id === result.message?.id)) return previous;
+          return {
+            ...previous,
+            [activeChat.id]: [...currentMessages, result.message || msgObject]
+          };
+        });
+        stopPrivateTyping(activeChat.id);
+      } catch (error) {
+        console.error('Push reply send failed:', error);
+        setTypedMessage(textToSend);
+        setReplyToMsg(replyTarget);
+        triggerInAppAlert({ title: 'Reply failed', message: error.message });
+      }
+      return;
+    }
+
     setTypedMessage('');
     setReplyToMsg(null);
     setShowEmojiPicker(false);
@@ -2257,14 +2464,51 @@ function App() {
           zIndex: 999999,
           display: 'flex',
           alignItems: 'center',
-          gap: '12px',
+          gap: '8px',
           animation: 'popIn 0.3s ease'
         }}>
-          <span style={{ fontSize: '20px' }}>🔔</span>
-          <div>
-            <h4 style={{ fontSize: '13px', margin: 0, color: '#3797f0' }}>{pushNotificationAlert.title}</h4>
-            <p style={{ fontSize: '12px', margin: '2px 0 0 0', color: '#9ca3af' }}>{pushNotificationAlert.message}</p>
-          </div>
+          <button
+            type="button"
+            onClick={openAlertChat}
+            style={{
+              flex: 1,
+              display: 'flex',
+              alignItems: 'center',
+              gap: '12px',
+              minWidth: 0,
+              padding: 0,
+              border: 0,
+              background: 'transparent',
+              color: 'inherit',
+              textAlign: 'left',
+              cursor: pushNotificationAlert.chatId ? 'pointer' : 'default'
+            }}
+          >
+            <span style={{ fontSize: '20px' }}>🔔</span>
+            <span style={{ minWidth: 0 }}>
+              <span style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', color: '#3797f0' }}>
+                {pushNotificationAlert.title}
+              </span>
+              <span style={{ display: 'block', fontSize: '12px', marginTop: '2px', color: '#9ca3af' }}>
+                {pushNotificationAlert.message}
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
+            aria-label="Dismiss notification"
+            onClick={dismissPushAlert}
+            style={{
+              border: 0,
+              padding: '4px 6px',
+              background: 'transparent',
+              color: '#9ca3af',
+              fontSize: '18px',
+              cursor: 'pointer'
+            }}
+          >
+            ×
+          </button>
         </div>
       )}
 
@@ -2701,6 +2945,7 @@ function App() {
 
                   {/* Message Input */}
                   <input 
+                    ref={messageInputRef}
                     type="text" 
                     placeholder={editMsg ? "Edit message..." : "Write message..."} 
                     value={typedMessage} 

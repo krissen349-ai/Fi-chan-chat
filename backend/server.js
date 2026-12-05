@@ -11,9 +11,11 @@ const mongoose = require('mongoose');
 const nodemailer = require('nodemailer'); 
 const { applicationDefault, cert, getApps, initializeApp } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
+const { getFirestore } = require('firebase-admin/firestore');
 const { getMessaging } = require('firebase-admin/messaging');
 const { randomUUID } = require('crypto');
 const { registerPrivateChatSocketHandlers } = require('./privateChatSocketHandlers');
+const { applyPushLike } = require('./pushNotificationActions');
 const {
     GLASS_BRIDGE,
     RED_LIGHT_GREEN_LIGHT,
@@ -151,7 +153,7 @@ const pushTokenSchema = new mongoose.Schema({
 });
 const PushToken = mongoose.model('PushToken', pushTokenSchema);
 
-async function sendPushToUsers(uids, title, body, chatId) {
+async function sendPushToUsers(uids, title, body, chatId, meta = {}) {
     if (!firebaseAdminReady || !uids.length) return;
 
     try {
@@ -165,7 +167,10 @@ async function sendPushToUsers(uids, title, body, chatId) {
                 body: String(body).slice(0, 240),
                 icon: '/fi-chan-logo.jpg',
                 url: '/',
-                chatId: String(chatId)
+                chatId: String(chatId),
+                messageId: String(meta.messageId || ''),
+                senderId: String(meta.senderId || ''),
+                senderName: String(title).slice(0, 100)
             },
             webpush: { headers: { Urgency: 'high' } }
         });
@@ -1283,32 +1288,56 @@ io.on('connection', (socket) => {
             const senderUid = sender.uid;
             const recipients = participants.filter(uid => uid && uid !== senderUid);
             const preview = msgObject.text || (msgObject.fileType ? `Sent ${msgObject.fileType}` : 'Sent an attachment');
-            await sendPushToUsers(recipients, msgObject.senderName || sender.username || 'New message', preview, data.chatId);
+            await sendPushToUsers(
+                recipients,
+                msgObject.senderName || sender.username || 'New message',
+                preview,
+                data.chatId,
+                { messageId: msgObject.id, senderId: msgObject.senderId }
+            );
         } else {
             io.to(data.chatId).emit('receive_message', { chatId: data.chatId, message: msgObject });
         }
     });
 
-    socket.on('react_message', ({ chatId, messageId, userId, emoji }) => {
-        if (messages[chatId]) {
-            const targetMsg = messages[chatId].find(m => m.id === messageId);
-            if (targetMsg) {
-                if (!targetMsg.reactions) targetMsg.reactions = {};
-
-                if (targetMsg.reactions[userId] === emoji) {
-                    delete targetMsg.reactions[userId];
-                } else {
-                    targetMsg.reactions[userId] = emoji;
-                }
-
-                io.to(chatId).emit('messages_updated', { chatId, messages: messages[chatId] });
-                if (chatId.includes('--')) {
-                    chatId.split('--').forEach(uid => {
-                        io.to(uid).emit('messages_updated', { chatId, messages: messages[chatId] });
-                    });
-                }
-            }
+    socket.on('react_message', ({ chatId, messageId, userId, emoji } = {}, acknowledge) => {
+        if (typeof chatId !== 'string' || !chatId || typeof messageId !== 'string' || !messageId) {
+            return acknowledge?.({ ok: false, error: 'This chat or message is invalid.' });
         }
+
+        const isPrivateChat = chatId.includes('--');
+        const participants = isPrivateChat ? getPrivateChatParticipants(chatId) : null;
+        let reactionUid = userId;
+        if (isPrivateChat) {
+            const user = users[socket.id];
+            if (!participants?.includes(user?.verifiedUid) || !socket.rooms.has(chatId)) {
+                return acknowledge?.({ ok: false, error: 'Join this private chat as a verified participant first.' });
+            }
+            reactionUid = user.verifiedUid;
+        } else if (!socket.rooms.has(chatId)) {
+            return acknowledge?.({ ok: false, error: 'Join this chat before reacting to messages.' });
+        }
+        if (typeof reactionUid !== 'string' || !reactionUid || typeof emoji !== 'string' || !emoji) {
+            return acknowledge?.({ ok: false, error: 'This reaction is invalid.' });
+        }
+
+        const targetMsg = messages[chatId]?.find(message => message.id === messageId);
+        if (!targetMsg) return acknowledge?.({ ok: false, error: 'This message could not be found.' });
+        if (!targetMsg.reactions || typeof targetMsg.reactions !== 'object') targetMsg.reactions = {};
+
+        if (targetMsg.reactions[reactionUid] === emoji) {
+            delete targetMsg.reactions[reactionUid];
+        } else {
+            targetMsg.reactions[reactionUid] = emoji;
+        }
+
+        io.to(chatId).emit('messages_updated', { chatId, messages: messages[chatId] });
+        if (participants) {
+            participants.forEach(uid => {
+                io.to(uid).emit('messages_updated', { chatId, messages: messages[chatId] });
+            });
+        }
+        acknowledge?.({ ok: true });
     });
 
     socket.on('edit_message', ({ chatId, messageId, newText }) => {
@@ -1390,6 +1419,146 @@ function buildLocalAiReply(message, userName) {
 
     return `Samajh gaya, tum "${message}" ke baare me baat karna chahte ho. Thoda aur batao, main help karta hoon — tension nahi, AI present hai 😄`;
 }
+
+const requireFirebaseIdToken = async (req, res, next) => {
+    if (!firebaseAdminReady || !firebaseAdminApp) {
+        return res.status(503).json({ error: 'Firebase Admin authentication is unavailable.' });
+    }
+
+    const authorization = req.get('authorization') || '';
+    const match = authorization.match(/^Bearer\s+(.+)$/i);
+    if (!match) {
+        return res.status(401).json({ error: 'Sign in to perform this notification action.' });
+    }
+
+    try {
+        const decodedToken = await getAuth(firebaseAdminApp).verifyIdToken(match[1]);
+        req.authenticatedUid = decodedToken.uid;
+        return next();
+    } catch (error) {
+        return res.status(401).json({ error: 'Your sign-in expired. Sign in again and retry.' });
+    }
+};
+
+app.post('/api/push/like', requireFirebaseIdToken, async (req, res) => {
+    const { chatId, messageId, senderId } = req.body || {};
+    const uid = req.authenticatedUid;
+    const participants = getPrivateChatParticipants(chatId);
+    if (typeof messageId !== 'string' || !messageId || messageId.length > 200
+        || typeof senderId !== 'string' || !senderId
+        || !participants?.includes(uid) || !participants.includes(senderId) || senderId === uid) {
+        return res.status(400).json({ error: 'This notification does not identify a valid message in your private chat.' });
+    }
+
+    try {
+        const firestore = getFirestore(firebaseAdminApp);
+        const messageCollection = firestore
+            .collection('private_chats').doc(chatId).collection('messages');
+        let matches;
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+            matches = await messageCollection.where('id', '==', messageId).limit(1).get();
+            if (!matches.empty || attempt === 3) break;
+            await new Promise(resolve => setTimeout(resolve, 250));
+        }
+        if (matches.empty || matches.docs[0].get('senderId') !== senderId) {
+            return res.status(404).json({ error: 'The message for this notification could not be found.' });
+        }
+
+        const messageRef = matches.docs[0].ref;
+        const reactions = await applyPushLike(firestore, messageRef, uid, senderId);
+
+        io.to(chatId).to(participants[0]).to(participants[1]).emit('message_reaction_updated', {
+            chatId,
+            messageId,
+            reactions
+        });
+        const inMemoryMessage = messages[chatId]?.find(message => message.id === messageId);
+        if (inMemoryMessage) inMemoryMessage.reactions = reactions;
+        return res.json({ ok: true });
+    } catch (error) {
+        if (error.status === 404) return res.status(404).json({ error: error.message });
+        console.error('Push like action failed:', error.message);
+        return res.status(500).json({ error: 'Could not save this reaction. Please try again.' });
+    }
+});
+
+app.post('/api/push/reply', requireFirebaseIdToken, async (req, res) => {
+    const { chatId, messageId, senderId, replyId } = req.body || {};
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    const uid = req.authenticatedUid;
+    const participants = getPrivateChatParticipants(chatId);
+    if (typeof messageId !== 'string' || !messageId || messageId.length > 200
+        || typeof senderId !== 'string' || !senderId
+        || typeof replyId !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(replyId)
+        || !text || text.length > 5000
+        || !participants?.includes(uid) || !participants.includes(senderId) || senderId === uid) {
+        return res.status(400).json({ error: 'This reply does not identify a valid message in your private chat.' });
+    }
+
+    try {
+        const firestore = getFirestore(firebaseAdminApp);
+        const messageCollection = firestore
+            .collection('private_chats').doc(chatId).collection('messages');
+        let matches;
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+            matches = await messageCollection.where('id', '==', messageId).limit(1).get();
+            if (!matches.empty || attempt === 3) break;
+            await new Promise(resolve => setTimeout(resolve, 250));
+        }
+        if (matches.empty || matches.docs[0].get('senderId') !== senderId) {
+            return res.status(404).json({ error: 'The message for this reply could not be found.' });
+        }
+
+        const duplicateReply = await messageCollection.where('id', '==', replyId).limit(1).get();
+        if (!duplicateReply.empty) {
+            return res.status(409).json({ error: 'This reply was already sent.' });
+        }
+
+        const targetMessage = matches.docs[0].data();
+        const profileSnapshot = await firestore.collection('users').doc(uid).get();
+        const profile = profileSnapshot.exists ? profileSnapshot.data() : {};
+        const now = new Date();
+        const replyMessage = {
+            id: replyId,
+            senderId: uid,
+            senderName: profile.username || 'User',
+            pfp: profile.pfp || null,
+            text,
+            timeFormatted: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            dateFormatted: now.toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' }),
+            timestampRaw: now.getTime(),
+            seenBy: [uid],
+            replyTo: {
+                id: messageId,
+                senderName: targetMessage.senderName || 'User',
+                text: targetMessage.text || 'Attachment'
+            },
+            reactions: {}
+        };
+
+        await messageCollection.doc(`push-${replyId}`).create(replyMessage);
+        if (!messages[chatId]) messages[chatId] = [];
+        messages[chatId].push(replyMessage);
+        io.to(chatId).to(participants[0]).to(participants[1]).emit('receive_message', {
+            chatId,
+            message: replyMessage
+        });
+        await sendPushToUsers(
+            [senderId],
+            replyMessage.senderName,
+            text,
+            chatId,
+            { messageId: replyId, senderId: uid }
+        );
+        return res.status(201).json({ ok: true, message: replyMessage });
+    } catch (error) {
+        if (error.code === 6 || error.code === 'already-exists') {
+            return res.status(409).json({ error: 'This reply was already sent.' });
+        }
+        console.error('Push reply action failed:', error.message);
+        return res.status(500).json({ error: 'Could not send this reply. Please try again.' });
+    }
+});
 
 app.post('/api/ai-chat', async (req, res) => {
     const message = String(req.body?.message || '').trim();

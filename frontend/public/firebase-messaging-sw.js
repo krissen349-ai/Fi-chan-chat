@@ -21,7 +21,20 @@ messaging.onBackgroundMessage((payload) => {
   const notificationOptions = {
     body: data.body || payload.notification?.body || 'You received a new message.',
     icon: data.icon || '/fi-chan-logo.png',
-    data: { url: data.url || '/', chatId: data.chatId || '' }
+    tag: data.messageId || data.chatId || 'fi-chan-message',
+    renotify: true,
+    actions: [
+      { action: 'like', title: '👍 Like' },
+      { action: 'reply', title: '💬 Reply' }
+    ],
+    data: {
+      url: data.url || '/',
+      chatId: data.chatId || '',
+      messageId: data.messageId || '',
+      senderId: data.senderId || '',
+      senderName: data.senderName || notificationTitle,
+      body: data.body || ''
+    }
   };
 
   return self.registration.showNotification(notificationTitle, notificationOptions);
@@ -33,6 +46,32 @@ self.addEventListener('notificationclick', (event) => {
   const appUrl = new URL(notificationData.url || '/', self.location.origin);
   if (notificationData.chatId) {
     appUrl.searchParams.set('chatId', notificationData.chatId);
+  }
+
+  const isAction = event.action === 'like' || event.action === 'reply';
+  if (isAction) {
+    const actionData = {
+      action: event.action,
+      chatId: notificationData.chatId || '',
+      messageId: notificationData.messageId || '',
+      senderId: notificationData.senderId || '',
+      senderName: notificationData.senderName || '',
+      body: notificationData.body || ''
+    };
+    appUrl.searchParams.set('pushAction', actionData.action);
+    appUrl.searchParams.set('messageId', actionData.messageId);
+    appUrl.searchParams.set('senderId', actionData.senderId);
+
+    event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if (new URL(client.url).origin === self.location.origin) {
+          client.postMessage({ type: 'PUSH_NOTIFICATION_ACTION', ...actionData });
+          return client.focus();
+        }
+      }
+      return self.clients.openWindow(appUrl.href);
+    }));
+    return;
   }
 
   event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {

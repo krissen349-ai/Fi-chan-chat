@@ -11,4 +11,10 @@ The app supports browser push for direct messages. Users enable it from the **En
 
 Push delivery currently targets direct chats whose IDs are the two Firebase UIDs joined with `--`. The existing public/group rooms do not have membership lists, so group push delivery is intentionally not broadcast to every user. Invalid/expired FCM tokens are removed when Firebase reports them, and logging out unregisters the current device.
 
+## Notification actions
+
+Direct-message notifications include the chat ID, message ID, and verified sender UID. Supported browsers show **Like** and **Reply** actions. Like uses `POST /api/push/like`; reply opens the referenced private chat and selects the original message, then sends the typed response through `POST /api/push/reply`. Both endpoints require a Firebase ID token, verify private-chat membership, and use the authenticated UID rather than trusting a client-supplied user ID.
+
+The standard browser Service Worker notification API does not provide an inline text-reply field or `event.reply`; the Reply action therefore opens the app's composer. OS/browser support for notification action buttons varies. In browsers without action support, tapping the notification still opens the chat.
+
 If permission was previously denied, change the site's notification permission in the browser settings before trying again. Push delivery also depends on the browser not force-quitting the app, device notification settings, network connectivity, and Firebase Cloud Messaging availability.
