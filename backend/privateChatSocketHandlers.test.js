@@ -2,8 +2,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { registerPrivateChatSocketHandlers } = require('./privateChatSocketHandlers');
 
-const createSocket = ({ user, rooms = [] } = {}) => {
+const createSocket = ({
+  user,
+  rooms = [],
+  onGroupTyping = () => {},
+  onGroupMessageSeen = () => {}
+} = {}) => {
   const listeners = {};
+  const registrations = {};
   const emissions = [];
   const io = {
     to(room) {
@@ -18,6 +24,7 @@ const createSocket = ({ user, rooms = [] } = {}) => {
     id: 'socket-a',
     rooms: new Set(['socket-a', ...rooms]),
     on(eventName, handler) {
+      registrations[eventName] = (registrations[eventName] || 0) + 1;
       listeners[eventName] = handler;
     },
     to(room) {
@@ -36,13 +43,15 @@ const createSocket = ({ user, rooms = [] } = {}) => {
     socket,
     users,
     messages,
+    onGroupTyping,
+    onGroupMessageSeen,
     getPrivateChatParticipants: chatId => {
       const participants = chatId.split('--');
       return participants.length === 2 ? participants : null;
     }
   });
 
-  return { listeners, emissions, messages, socket };
+  return { listeners, registrations, emissions, messages, socket };
 };
 
 test('private typing relays to the other participant UID room using verified identity', () => {
@@ -109,4 +118,37 @@ test('private seen receipts use verified UID and acknowledge the sender', () => 
     eventName: 'userSeenUpdate',
     data: { chatId, messageId: 'message-1', userId: 'uid-a' }
   }]);
+});
+
+test('typing and seen events each use one listener and preserve group routing', () => {
+  const groupEvents = [];
+  const { listeners, registrations } = createSocket({
+    onGroupTyping: (data, acknowledge) => {
+      groupEvents.push({ type: 'typing', data });
+      acknowledge?.({ ok: true });
+    },
+    onGroupMessageSeen: (data, acknowledge) => {
+      groupEvents.push({ type: 'seen', data });
+      acknowledge?.({ ok: true });
+    }
+  });
+
+  assert.equal(registrations.typing, 1);
+  assert.equal(registrations.messageSeen, 1);
+
+  let typingAcknowledgement;
+  let seenAcknowledgement;
+  listeners.typing({ chatId: 'public-room', isTyping: true }, result => {
+    typingAcknowledgement = result;
+  });
+  listeners.messageSeen({ chatId: 'public-room', messageId: 'message-1' }, result => {
+    seenAcknowledgement = result;
+  });
+
+  assert.deepEqual(typingAcknowledgement, { ok: true });
+  assert.deepEqual(seenAcknowledgement, { ok: true });
+  assert.deepEqual(groupEvents, [
+    { type: 'typing', data: { chatId: 'public-room', isTyping: true } },
+    { type: 'seen', data: { chatId: 'public-room', messageId: 'message-1' } }
+  ]);
 });

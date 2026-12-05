@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import io from 'socket.io-client';
 import './App.css';
-import appLogo from './Fi-chan-chat.png'; 
+import appLogo from './FI-chan-chat.png';
 import Gifts from './Gifts'; 
 import GameModal from './GameModal';
 import GamesLobby from './GamesLobby';
@@ -1157,7 +1157,7 @@ function App() {
 
     const handleReceiveMessage = (data) => {
       if (data.message.senderId !== auth.currentUser?.uid &&
-          (document.visibilityState !== 'visible' || activeChat?.id !== data.chatId)) {
+          (document.visibilityState !== 'visible' || activeChatRef.current?.id !== data.chatId)) {
         const preview = data.message.text || (data.message.fileType ? `Sent ${data.message.fileType}` : 'Sent an attachment');
         setPushNotificationAlert({
           title: data.message.senderName || 'New message',
@@ -1244,7 +1244,7 @@ function App() {
       const chatMsgs = prev[chatId]
         ? prev[chatId].filter((m) => m.id !== messageId)
         : [];
-      return { ...prev, [activeChat?.id || chatId]: chatMsgs };
+      return { ...prev, [activeChatRef.current?.id || chatId]: chatMsgs };
     });
   };
 
@@ -1310,7 +1310,7 @@ function App() {
     socket.off("game_invite_error", handleGameInviteError);
     socket.off("game_invite_sent", handleGameInviteSent);
   };
-}, [activeChat, rememberPrivateSeenUpdate]);
+}, [rememberPrivateSeenUpdate]);
 
   useEffect(() => {
     if (!activeChat || !auth.currentUser) return;

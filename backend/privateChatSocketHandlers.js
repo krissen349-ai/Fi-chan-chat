@@ -1,6 +1,17 @@
-function registerPrivateChatSocketHandlers({ io, socket, users, messages, getPrivateChatParticipants }) {
+function registerPrivateChatSocketHandlers({
+  io,
+  socket,
+  users,
+  messages,
+  getPrivateChatParticipants,
+  onGroupTyping,
+  onGroupMessageSeen
+}) {
   socket.on('typing', (data = {}, acknowledge) => {
-    if (typeof data.chatId !== 'string' || !data.chatId.includes('--')) return;
+    if (typeof data.chatId !== 'string' || !data.chatId.includes('--')) {
+      onGroupTyping(data, acknowledge);
+      return;
+    }
 
     const user = users[socket.id];
     const participants = getPrivateChatParticipants(data.chatId);
@@ -20,8 +31,12 @@ function registerPrivateChatSocketHandlers({ io, socket, users, messages, getPri
     acknowledge?.({ ok: true });
   });
 
-  socket.on('messageSeen', ({ chatId, messageId } = {}, acknowledge) => {
-    if (typeof chatId !== 'string' || !chatId.includes('--')) return;
+  socket.on('messageSeen', (data = {}, acknowledge) => {
+    const { chatId, messageId } = data || {};
+    if (typeof chatId !== 'string' || !chatId.includes('--')) {
+      onGroupMessageSeen(data || {}, acknowledge);
+      return;
+    }
 
     const user = users[socket.id];
     const participants = getPrivateChatParticipants(chatId);

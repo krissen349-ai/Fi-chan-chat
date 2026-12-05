@@ -476,7 +476,38 @@ setInterval(() => {
 // 🔌 Socket.IO Event Handlers
 io.on('connection', (socket) => {
     console.log(`User connected: ${socket.id}`);
-    registerPrivateChatSocketHandlers({ io, socket, users, messages, getPrivateChatParticipants });
+    registerPrivateChatSocketHandlers({
+        io,
+        socket,
+        users,
+        messages,
+        getPrivateChatParticipants,
+        onGroupTyping: (data = {}, acknowledge) => {
+            if (typeof data.chatId !== 'string' || !data.chatId) {
+                return acknowledge?.({ ok: false, error: 'This chat is invalid.' });
+            }
+            socket.to(data.chatId).emit('user_typing', {
+                chatId: data.chatId,
+                username: data.username,
+                isTyping: data.isTyping
+            });
+            acknowledge?.({ ok: true });
+        },
+        onGroupMessageSeen: (data = {}, acknowledge) => {
+            const { chatId, messageId, userId } = data;
+            if (typeof chatId !== 'string' || !chatId || typeof messageId !== 'string' || !messageId) {
+                return acknowledge?.({ ok: false, error: 'This chat or message is invalid.' });
+            }
+            if (messages[chatId]) {
+                const targetMsg = messages[chatId].find(message => message.id === messageId);
+                if (targetMsg && !targetMsg.seenBy.includes(userId)) {
+                    targetMsg.seenBy.push(userId);
+                }
+            }
+            socket.to(chatId).emit('userSeenUpdate', { chatId, messageId, userId });
+            acknowledge?.({ ok: true });
+        }
+    });
 
     if (isMongoConnected()) {
         Gift.find()
@@ -1297,19 +1328,6 @@ io.on('connection', (socket) => {
         }
     });
 
-    socket.on('typing', (data = {}, acknowledge) => {
-        if (typeof data.chatId !== 'string' || !data.chatId) {
-            return acknowledge?.({ ok: false, error: 'This chat is invalid.' });
-        }
-        if (data.chatId.includes('--')) return;
-
-        socket.to(data.chatId).emit('user_typing', {
-            chatId: data.chatId,
-            username: data.username,
-            isTyping: data.isTyping
-        });
-    });
-
     socket.on('create_group', (data) => {
         const newGroup = {
             id: typeof data.id === 'string' && data.id.length < 100 ? data.id : `group-${Date.now()}`,
@@ -1321,21 +1339,6 @@ io.on('connection', (socket) => {
         };
         groups.push(newGroup);
         io.emit('update_groups', groups);
-    });
-
-    socket.on('messageSeen', ({ chatId, messageId, userId } = {}, acknowledge) => {
-        if (typeof chatId !== 'string' || !chatId) {
-            return acknowledge?.({ ok: false, error: 'This chat is invalid.' });
-        }
-        if (chatId.includes('--')) return;
-
-        if (messages[chatId]) {
-            const targetMsg = messages[chatId].find(m => m.id === messageId);
-            if (targetMsg && !targetMsg.seenBy.includes(userId)) {
-                targetMsg.seenBy.push(userId); 
-            }
-        }
-        socket.to(chatId).emit("userSeenUpdate", { chatId, messageId, userId });
     });
 
     socket.on('delete_message', (data) => {
