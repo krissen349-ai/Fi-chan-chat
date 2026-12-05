@@ -5,6 +5,7 @@ const { registerPrivateChatSocketHandlers } = require('./privateChatSocketHandle
 const createSocket = ({
   user,
   rooms = [],
+  areFriends = async () => true,
   onGroupTyping = () => {},
   onGroupMessageSeen = () => {}
 } = {}) => {
@@ -45,6 +46,7 @@ const createSocket = ({
     messages,
     onGroupTyping,
     onGroupMessageSeen,
+    areFriends,
     getPrivateChatParticipants: chatId => {
       const participants = chatId.split('--');
       return participants.length === 2 ? participants : null;
@@ -54,7 +56,7 @@ const createSocket = ({
   return { listeners, registrations, emissions, messages, socket };
 };
 
-test('private typing relays to the other participant UID room using verified identity', () => {
+test('private typing relays to the other participant UID room using verified identity', async () => {
   const chatId = 'uid-a--uid-b';
   const { listeners, emissions } = createSocket({
     user: { verifiedUid: 'uid-a', username: 'Verified Alice' },
@@ -62,7 +64,7 @@ test('private typing relays to the other participant UID room using verified ide
   });
   let acknowledgement;
 
-  listeners.typing(
+  await listeners.typing(
     { chatId, username: 'Spoofed Name', isTyping: true },
     result => { acknowledgement = result; }
   );
@@ -75,7 +77,7 @@ test('private typing relays to the other participant UID room using verified ide
   }]);
 });
 
-test('private typing rejects an unverified user or a socket outside the room', () => {
+test('private typing rejects an unverified user or a socket outside the room', async () => {
   const chatId = 'uid-a--uid-b';
   const unverified = createSocket({
     user: { uid: 'uid-a', username: 'Alice' },
@@ -87,13 +89,13 @@ test('private typing rejects an unverified user or a socket outside the room', (
 
   for (const { listeners, emissions } of [unverified, notJoined]) {
     let acknowledgement;
-    listeners.typing({ chatId, isTyping: true }, result => { acknowledgement = result; });
+    await listeners.typing({ chatId, isTyping: true }, result => { acknowledgement = result; });
     assert.equal(acknowledgement?.ok, false);
     assert.equal(emissions.length, 0);
   }
 });
 
-test('private seen receipts use verified UID and acknowledge the sender', () => {
+test('private seen receipts use verified UID and acknowledge the sender', async () => {
   const chatId = 'uid-a--uid-b';
   const { listeners, emissions, messages } = createSocket({
     user: { verifiedUid: 'uid-a' },
@@ -102,7 +104,7 @@ test('private seen receipts use verified UID and acknowledge the sender', () => 
   messages[chatId] = [{ id: 'message-1', seenBy: ['uid-b'] }];
   let acknowledgement;
 
-  listeners.messageSeen(
+  await listeners.messageSeen(
     { chatId, messageId: 'message-1', userId: 'uid-b' },
     result => { acknowledgement = result; }
   );
@@ -118,6 +120,28 @@ test('private seen receipts use verified UID and acknowledge the sender', () => 
     eventName: 'userSeenUpdate',
     data: { chatId, messageId: 'message-1', userId: 'uid-a' }
   }]);
+});
+
+test('private typing and seen events reject users who are not friends', async () => {
+  const chatId = 'uid-a--uid-b';
+  const { listeners, emissions } = createSocket({
+    user: { verifiedUid: 'uid-a', username: 'Alice' },
+    rooms: [chatId],
+    areFriends: async () => false
+  });
+
+  let typingAcknowledgement;
+  let seenAcknowledgement;
+  await listeners.typing({ chatId, isTyping: true }, result => {
+    typingAcknowledgement = result;
+  });
+  await listeners.messageSeen({ chatId, messageId: 'message-1' }, result => {
+    seenAcknowledgement = result;
+  });
+
+  assert.equal(typingAcknowledgement?.ok, false);
+  assert.equal(seenAcknowledgement?.ok, false);
+  assert.equal(emissions.length, 0);
 });
 
 test('typing and seen events each use one listener and preserve group routing', () => {

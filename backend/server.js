@@ -16,6 +16,7 @@ const { getMessaging } = require('firebase-admin/messaging');
 const { randomUUID } = require('crypto');
 const { registerPrivateChatSocketHandlers } = require('./privateChatSocketHandlers');
 const { applyPushLike } = require('./pushNotificationActions');
+const { createUserDirectoryService } = require('./userDirectory');
 const {
     GLASS_BRIDGE,
     RED_LIGHT_GREEN_LIGHT,
@@ -115,6 +116,9 @@ if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON || hasApplicationDefaultCredential
 } else {
     console.warn('Firebase Admin unavailable: configure FIREBASE_SERVICE_ACCOUNT_JSON or application-default credentials.');
 }
+const userDirectory = firebaseAdminReady
+    ? createUserDirectoryService(getFirestore(firebaseAdminApp))
+    : null;
 
 process.on('unhandledRejection', (reason) => {
     console.log('⚠️ Unhandled Rejection:', reason.message || reason);
@@ -211,6 +215,38 @@ const pendingGameInvitesByChat = new Map();
 const activeGamesByChat = new Map();
 const activeGamesByUser = new Map();
 
+const emitFriendStateToUser = async uid => {
+    if (!userDirectory || !uid) return false;
+    try {
+        const state = await userDirectory.getState(uid);
+        if (!state) {
+            io.to(uid).emit('friend_state_updated', {
+                error: 'Could not load your friend directory. Please reconnect and retry.'
+            });
+            return false;
+        }
+        const onlineUids = new Set(
+            Object.values(users)
+                .filter(user => user.online && user.verifiedUid)
+                .map(user => user.verifiedUid)
+        );
+        io.to(uid).emit('friend_state_updated', {
+            ...state,
+            friends: state.friends.map(friend => ({
+                ...friend,
+                online: onlineUids.has(friend.uid)
+            }))
+        });
+        return true;
+    } catch (error) {
+        console.error('Friend state delivery failed:', error.message);
+        io.to(uid).emit('friend_state_updated', {
+            error: 'Could not load your friend directory. Please reconnect and retry.'
+        });
+        return false;
+    }
+};
+
 const removeGroupFile = (fileId) => {
     const storedFile = groupFileStore.get(fileId);
     if (!storedFile) return;
@@ -257,6 +293,18 @@ const getPrivateChatParticipants = (chatId) => {
 const isVerifiedPrivateParticipant = (user, chatId) => {
     const participants = getPrivateChatParticipants(chatId);
     return Boolean(user?.verifiedUid && participants?.includes(user.verifiedUid));
+};
+
+const hasVerifiedPrivateFriendAccess = async (user, chatId) => {
+    const participants = getPrivateChatParticipants(chatId);
+    if (!user?.verifiedUid || !participants?.includes(user.verifiedUid) || !userDirectory) return false;
+    const peerUid = participants.find(uid => uid !== user.verifiedUid);
+    try {
+        return await userDirectory.areFriends(user.verifiedUid, peerUid);
+    } catch (error) {
+        console.error('Private chat friendship verification failed:', error.message);
+        return false;
+    }
 };
 
 const SUPPORTED_GAME_IDS = new Set([
@@ -487,6 +535,9 @@ io.on('connection', (socket) => {
         users,
         messages,
         getPrivateChatParticipants,
+        areFriends: (uidA, uidB) => userDirectory
+            ? userDirectory.areFriends(uidA, uidB)
+            : Promise.resolve(false),
         onGroupTyping: (data = {}, acknowledge) => {
             if (typeof data.chatId !== 'string' || !data.chatId) {
                 return acknowledge?.({ ok: false, error: 'This chat is invalid.' });
@@ -543,6 +594,8 @@ io.on('connection', (socket) => {
 
         const uid = verifiedUid || publicUserData.uid;
         users[socket.id] = { ...publicUserData, uid, verifiedUid, id: socket.id, online: true };
+        let userId = null;
+        let directoryError = null;
 
         if (uid) {
             socket.join(uid);
@@ -564,9 +617,25 @@ io.on('connection', (socket) => {
             });
         }
 
+        if (verifiedUid) {
+            if (!userDirectory) {
+                directoryError = 'Permanent User IDs require Firebase Admin credentials on the backend.';
+            } else {
+                try {
+                    const directoryRecord = await userDirectory.ensure(verifiedUid);
+                    userId = directoryRecord.userId;
+                    users[socket.id].userId = userId;
+                } catch (error) {
+                    directoryError = 'Could not load your friend directory. Please retry shortly.';
+                    console.error('User directory initialization failed:', error.message);
+                }
+            }
+        }
+
         io.emit('update_users', Object.values(users));
         io.emit('update_groups', groups);
-        acknowledge?.({ ok: true, verified: Boolean(verifiedUid) });
+        acknowledge?.({ ok: true, verified: Boolean(verifiedUid), userId, directoryError });
+        if (verifiedUid && userId) emitFriendStateToUser(verifiedUid);
         
         if (isMongoConnected()) try {
             const gifts = await Gift.find();
@@ -600,6 +669,97 @@ io.on('connection', (socket) => {
             pfp
         };
         io.emit('update_users', Object.values(users));
+    });
+
+    socket.on('search_user_by_id', async (payload = {}, acknowledge) => {
+        const targetUserId = payload?.targetUserId;
+        const uid = users[socket.id]?.verifiedUid;
+        if (!uid) {
+            return acknowledge?.({ ok: false, error: 'Sign in again before searching for friends.' });
+        }
+        if (!userDirectory) {
+            return acknowledge?.({ ok: false, error: 'The friend directory is unavailable on the server.' });
+        }
+
+        try {
+            const user = await userDirectory.search(uid, targetUserId);
+            if (!user) {
+                return acknowledge?.({ ok: false, error: 'No user found with that User ID.' });
+            }
+            return acknowledge?.({ ok: true, user });
+        } catch (error) {
+            console.error('Search by User ID failed:', error.message);
+            return acknowledge?.({ ok: false, error: 'Could not search right now. Please try again.' });
+        }
+    });
+
+    socket.on('send_friend_request', async (payload = {}, acknowledge) => {
+        const targetUserId = payload?.targetUserId;
+        const uid = users[socket.id]?.verifiedUid;
+        if (!uid) {
+            return acknowledge?.({ ok: false, error: 'Sign in again before sending a friend request.' });
+        }
+        if (!userDirectory) {
+            return acknowledge?.({ ok: false, error: 'The friend directory is unavailable on the server.' });
+        }
+
+        try {
+            const result = await userDirectory.sendRequest(uid, targetUserId);
+            if (!result.ok) return acknowledge?.(result);
+
+            await Promise.all([
+                emitFriendStateToUser(result.targetUid),
+                emitFriendStateToUser(uid)
+            ]);
+            const title = 'Friend Request';
+            const message = `${users[socket.id]?.username || 'A user'} sent you a friend request.`;
+            io.to(result.targetUid).emit('push_notification', {
+                type: 'FRIEND_REQUEST',
+                title,
+                message
+            });
+            sendPushToUsers([result.targetUid], title, message, '', { senderId: uid })
+                .catch(error => console.error('Friend request push delivery failed:', error.message));
+            return acknowledge?.({ ok: true, message: 'Friend request sent.' });
+        } catch (error) {
+            console.error('Sending friend request failed:', error.message);
+            return acknowledge?.({ ok: false, error: 'Could not send friend request. Please try again.' });
+        }
+    });
+
+    socket.on('respond_friend_request', async (payload = {}, acknowledge) => {
+        const fromUid = payload?.fromUid;
+        const accept = payload?.accept;
+        const uid = users[socket.id]?.verifiedUid;
+        if (!uid) {
+            return acknowledge?.({ ok: false, error: 'Sign in again before responding to a friend request.' });
+        }
+        if (!userDirectory) {
+            return acknowledge?.({ ok: false, error: 'The friend directory is unavailable on the server.' });
+        }
+
+        try {
+            const result = await userDirectory.respond(uid, fromUid, accept);
+            if (!result.ok) return acknowledge?.(result);
+
+            await emitFriendStateToUser(uid);
+            if (result.requesterExists) await emitFriendStateToUser(fromUid);
+            if (result.accepted && result.requesterExists) {
+                const title = 'Friend Request Accepted';
+                const message = `${users[socket.id]?.username || 'A user'} accepted your friend request. You can now message each other.`;
+                io.to(fromUid).emit('push_notification', {
+                    type: 'FRIEND_ACCEPTED',
+                    title,
+                    message
+                });
+                sendPushToUsers([fromUid], title, message, '', { senderId: uid })
+                    .catch(error => console.error('Friend accepted push delivery failed:', error.message));
+            }
+            return acknowledge?.({ ok: true, accepted: result.accepted });
+        } catch (error) {
+            console.error('Responding to friend request failed:', error.message);
+            return acknowledge?.({ ok: false, error: 'Could not update the friend request. Please retry.' });
+        }
     });
 
     socket.on('register_push_token', async ({ token } = {}, acknowledge) => {
@@ -1028,12 +1188,15 @@ io.on('connection', (socket) => {
     });
 
     // 💬 Chat Logic
-    socket.on('join_chat', (chatId, acknowledge) => {
+    socket.on('join_chat', async (chatId, acknowledge) => {
         if (typeof chatId !== 'string' || !chatId) {
             return acknowledge?.({ ok: false, error: 'This chat is invalid.' });
         }
         if (chatId.includes('--') && !isVerifiedPrivateParticipant(users[socket.id], chatId)) {
             return acknowledge?.({ ok: false, error: 'Sign in as a participant to join this private chat.' });
+        }
+        if (chatId.includes('--') && !await hasVerifiedPrivateFriendAccess(users[socket.id], chatId)) {
+            return acknowledge?.({ ok: false, error: 'Accept the friend request before opening this private chat.' });
         }
         socket.join(chatId);
         if (messages[chatId]) {
@@ -1138,6 +1301,9 @@ io.on('connection', (socket) => {
             || !socket.rooms.has(chatId)) {
             return acknowledge?.({ ok: false, error: 'Join this private chat with a verified participant account before sharing a file.' });
         }
+        if (!await hasVerifiedPrivateFriendAccess(user, chatId)) {
+            return acknowledge?.({ ok: false, error: 'Accept the friend request before sharing files in this private chat.' });
+        }
         if (!/^[0-9a-f-]{36}$/i.test(fileId)
             || !Number.isInteger(chunkCount) || chunkCount < 1 || chunkCount > 40
             || !Number.isInteger(size) || size < 1 || size > 20 * 1024 * 1024
@@ -1183,7 +1349,7 @@ io.on('connection', (socket) => {
         acknowledge?.({ ok: true });
     });
 
-    socket.on('private_file_chunk', ({ fileId, chunkIndex, data } = {}, acknowledge) => {
+    socket.on('private_file_chunk', async ({ fileId, chunkIndex, data } = {}, acknowledge) => {
         const storedFile = privateFileStore.get(fileId);
         const user = users[socket.id];
         if (!storedFile || storedFile.ownerUid !== user?.verifiedUid || storedFile.complete
@@ -1193,6 +1359,9 @@ io.on('connection', (socket) => {
             || typeof data !== 'string' || !data.length || data.length > PRIVATE_FILE_CHUNK_LIMIT
             || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) {
             return acknowledge?.({ ok: false, error: 'This private file chunk is not valid.' });
+        }
+        if (!await hasVerifiedPrivateFriendAccess(user, storedFile.chatId)) {
+            return acknowledge?.({ ok: false, error: 'Friendship is required to continue this private file upload.' });
         }
 
         const expectedChunkSize = Math.min(525000, storedFile.size - chunkIndex * 525000);
@@ -1212,7 +1381,7 @@ io.on('connection', (socket) => {
         acknowledge?.({ ok: true });
     });
 
-    socket.on('private_file_finish', ({ fileId } = {}, acknowledge) => {
+    socket.on('private_file_finish', async ({ fileId } = {}, acknowledge) => {
         const storedFile = privateFileStore.get(fileId);
         const user = users[socket.id];
         if (!storedFile || storedFile.ownerUid !== user?.verifiedUid
@@ -1221,16 +1390,20 @@ io.on('connection', (socket) => {
             || storedFile.chunks.some(chunk => typeof chunk !== 'string')) {
             return acknowledge?.({ ok: false, error: 'The private file did not finish uploading. Please retry.' });
         }
+        if (!await hasVerifiedPrivateFriendAccess(user, storedFile.chatId)) {
+            return acknowledge?.({ ok: false, error: 'Friendship is required to finish this private file upload.' });
+        }
         storedFile.complete = true;
         acknowledge?.({ ok: true });
     });
 
-    socket.on('private_file_download', ({ fileId, chatId } = {}) => {
+    socket.on('private_file_download', async ({ fileId, chatId } = {}) => {
         const storedFile = privateFileStore.get(fileId);
         const user = users[socket.id];
         if (!storedFile?.complete || storedFile.chatId !== chatId
             || !isVerifiedPrivateParticipant(user, storedFile.chatId)
             || !socket.rooms.has(storedFile.chatId)) return;
+        if (!await hasVerifiedPrivateFriendAccess(user, storedFile.chatId)) return;
         storedFile.chunks.forEach((data, chunkIndex) => {
             socket.emit('private_file_chunk', {
                 fileId,
@@ -1241,17 +1414,35 @@ io.on('connection', (socket) => {
         });
     });
 
-    socket.on('private_file_cancel', ({ fileId } = {}) => {
+    socket.on('private_file_cancel', async ({ fileId } = {}) => {
         const storedFile = privateFileStore.get(fileId);
         const user = users[socket.id];
         if (storedFile?.ownerUid === user?.verifiedUid && !storedFile.complete
-            && isVerifiedPrivateParticipant(user, storedFile.chatId)) {
+            && isVerifiedPrivateParticipant(user, storedFile.chatId)
+            && await hasVerifiedPrivateFriendAccess(user, storedFile.chatId)) {
             removePrivateFile(fileId);
         }
     });
 
     socket.on('send_message', async (data) => {
         if (!data || typeof data.chatId !== 'string' || data.chatId.length > 200) return;
+        if (data.chatId.includes('--')) {
+            const user = users[socket.id];
+            if (!isVerifiedPrivateParticipant(user, data.chatId) || !socket.rooms.has(data.chatId)) {
+                socket.emit('push_notification', {
+                    title: 'Message not sent',
+                    message: 'Sign in as a private chat participant before sending messages.'
+                });
+                return;
+            }
+            if (!await hasVerifiedPrivateFriendAccess(user, data.chatId)) {
+                socket.emit('push_notification', {
+                    title: 'Friends only',
+                    message: 'Accept the friend request before messaging in this private chat.'
+                });
+                return;
+            }
+        }
         if (!messages[data.chatId]) messages[data.chatId] = [];
         
         const sender = users[socket.id] || { username: data.senderName || "User", pfp: data.pfp };
@@ -1300,7 +1491,7 @@ io.on('connection', (socket) => {
         }
     });
 
-    socket.on('react_message', ({ chatId, messageId, userId, emoji } = {}, acknowledge) => {
+    socket.on('react_message', async ({ chatId, messageId, userId, emoji } = {}, acknowledge) => {
         if (typeof chatId !== 'string' || !chatId || typeof messageId !== 'string' || !messageId) {
             return acknowledge?.({ ok: false, error: 'This chat or message is invalid.' });
         }
@@ -1312,6 +1503,9 @@ io.on('connection', (socket) => {
             const user = users[socket.id];
             if (!participants?.includes(user?.verifiedUid) || !socket.rooms.has(chatId)) {
                 return acknowledge?.({ ok: false, error: 'Join this private chat as a verified participant first.' });
+            }
+            if (!await hasVerifiedPrivateFriendAccess(user, chatId)) {
+                return acknowledge?.({ ok: false, error: 'Accept the friend request before reacting in this private chat.' });
             }
             reactionUid = user.verifiedUid;
         } else if (!socket.rooms.has(chatId)) {
@@ -1340,7 +1534,14 @@ io.on('connection', (socket) => {
         acknowledge?.({ ok: true });
     });
 
-    socket.on('edit_message', ({ chatId, messageId, newText }) => {
+    socket.on('edit_message', async ({ chatId, messageId, newText } = {}) => {
+        if (typeof chatId !== 'string' || typeof messageId !== 'string') return;
+        if (chatId.includes('--')) {
+            const user = users[socket.id];
+            if (!isVerifiedPrivateParticipant(user, chatId)
+                || !socket.rooms.has(chatId)
+                || !await hasVerifiedPrivateFriendAccess(user, chatId)) return;
+        }
         if (messages[chatId]) {
             const targetMsg = messages[chatId].find(m => m.id === messageId);
             if (targetMsg) {
@@ -1370,7 +1571,14 @@ io.on('connection', (socket) => {
         io.emit('update_groups', groups);
     });
 
-    socket.on('delete_message', (data) => {
+    socket.on('delete_message', async (data = {}) => {
+        if (typeof data.chatId !== 'string' || typeof data.messageId !== 'string') return;
+        if (data.chatId.includes('--')) {
+            const user = users[socket.id];
+            if (!isVerifiedPrivateParticipant(user, data.chatId)
+                || !socket.rooms.has(data.chatId)
+                || !await hasVerifiedPrivateFriendAccess(user, data.chatId)) return;
+        }
         if (messages[data.chatId]) {
             messages[data.chatId] = messages[data.chatId].filter(m => m.id !== data.messageId);
         }
@@ -1451,6 +1659,12 @@ app.post('/api/push/like', requireFirebaseIdToken, async (req, res) => {
     }
 
     try {
+        if (!userDirectory) {
+            return res.status(503).json({ error: 'Friend directory verification is temporarily unavailable.' });
+        }
+        if (!await userDirectory.areFriends(uid, senderId)) {
+            return res.status(403).json({ error: 'Both users must be friends to use actions in this private chat.' });
+        }
         const firestore = getFirestore(firebaseAdminApp);
         const messageCollection = firestore
             .collection('private_chats').doc(chatId).collection('messages');
@@ -1496,6 +1710,12 @@ app.post('/api/push/reply', requireFirebaseIdToken, async (req, res) => {
     }
 
     try {
+        if (!userDirectory) {
+            return res.status(503).json({ error: 'Friend directory verification is temporarily unavailable.' });
+        }
+        if (!await userDirectory.areFriends(uid, senderId)) {
+            return res.status(403).json({ error: 'Both users must be friends to use actions in this private chat.' });
+        }
         const firestore = getFirestore(firebaseAdminApp);
         const messageCollection = firestore
             .collection('private_chats').doc(chatId).collection('messages');

@@ -4,10 +4,11 @@ function registerPrivateChatSocketHandlers({
   users,
   messages,
   getPrivateChatParticipants,
+  areFriends,
   onGroupTyping,
   onGroupMessageSeen
 }) {
-  socket.on('typing', (data = {}, acknowledge) => {
+  socket.on('typing', async (data = {}, acknowledge) => {
     if (typeof data.chatId !== 'string' || !data.chatId.includes('--')) {
       onGroupTyping(data, acknowledge);
       return;
@@ -18,6 +19,15 @@ function registerPrivateChatSocketHandlers({
     if (!user?.verifiedUid || !participants?.includes(user.verifiedUid)
         || !socket.rooms.has(data.chatId)) {
       return acknowledge?.({ ok: false, error: 'Join this private chat as a verified participant first.' });
+    }
+    try {
+      const peerUid = participants.find(uid => uid !== user.verifiedUid);
+      if (!await areFriends(user.verifiedUid, peerUid)) {
+        return acknowledge?.({ ok: false, error: 'Accept the friend request before using this private chat.' });
+      }
+    } catch (error) {
+      console.error('Private typing authorization failed:', error.message);
+      return acknowledge?.({ ok: false, error: 'Could not verify access to this private chat.' });
     }
 
     participants
@@ -31,7 +41,7 @@ function registerPrivateChatSocketHandlers({
     acknowledge?.({ ok: true });
   });
 
-  socket.on('messageSeen', (data = {}, acknowledge) => {
+  socket.on('messageSeen', async (data = {}, acknowledge) => {
     const { chatId, messageId } = data || {};
     if (typeof chatId !== 'string' || !chatId.includes('--')) {
       onGroupMessageSeen(data || {}, acknowledge);
@@ -43,6 +53,15 @@ function registerPrivateChatSocketHandlers({
     if (!user?.verifiedUid || !participants?.includes(user.verifiedUid)
         || !socket.rooms.has(chatId) || typeof messageId !== 'string' || !messageId) {
       return acknowledge?.({ ok: false, error: 'Join this private chat as a verified participant first.' });
+    }
+    try {
+      const peerUid = participants.find(uid => uid !== user.verifiedUid);
+      if (!await areFriends(user.verifiedUid, peerUid)) {
+        return acknowledge?.({ ok: false, error: 'Accept the friend request before using this private chat.' });
+      }
+    } catch (error) {
+      console.error('Private seen authorization failed:', error.message);
+      return acknowledge?.({ ok: false, error: 'Could not verify access to this private chat.' });
     }
 
     const targetMessage = messages[chatId]?.find(message => message.id === messageId);
