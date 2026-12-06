@@ -744,24 +744,33 @@ function App() {
     const vv = window.visualViewport;
     if (!vv) return;
 
+    let rafId = null;
     const syncViewport = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+
       if (window.innerWidth > 768) {
         setViewportStyle(null);
         return;
       }
 
-      setViewportStyle({
-        position: 'fixed',
-        top: `${Math.round(vv.offsetTop)}px`,
-        left: `${Math.round(vv.offsetLeft)}px`,
-        width: `${Math.round(vv.width)}px`,
-        height: `${Math.round(vv.height)}px`,
-        bottom: 'auto'
-      });
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        setViewportStyle({
+          position: 'fixed',
+          top: `${vv.offsetTop}px`,
+          left: `${vv.offsetLeft}px`,
+          width: `${vv.width}px`,
+          height: `${vv.height}px`,
+          bottom: 'auto'
+        });
 
-      if (chatContainerRef.current) {
-        chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
-      }
+        if (chatContainerRef.current) {
+          chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+        }
+      });
     };
 
     syncViewport();
@@ -770,6 +779,7 @@ function App() {
     window.addEventListener('resize', syncViewport);
 
     return () => {
+      if (rafId) cancelAnimationFrame(rafId);
       vv.removeEventListener('resize', syncViewport);
       vv.removeEventListener('scroll', syncViewport);
       window.removeEventListener('resize', syncViewport);
@@ -3259,11 +3269,16 @@ function App() {
                     value={typedMessage} 
                     onChange={handleTypingInput} 
                     onFocus={() => {
+                      requestAnimationFrame(() => {
+                        if (chatContainerRef.current) {
+                          chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+                        }
+                      });
                       setTimeout(() => {
-                        const box = document.querySelector(".chat-messages-box");
-                        if (box) box.scrollTop = box.scrollHeight;
-                        window.scrollTo(0, 0);
-                      }, 80);
+                        if (chatContainerRef.current) {
+                          chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+                        }
+                      }, 150);
                     }}
                   />
                   
