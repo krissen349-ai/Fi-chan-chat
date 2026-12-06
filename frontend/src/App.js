@@ -738,54 +738,6 @@ function App() {
 
   const messagesEndRef = useRef(null);
   const chatContainerRef = useRef(null);
-  const [viewportStyle, setViewportStyle] = useState(null);
-
-  useEffect(() => {
-    const vv = window.visualViewport;
-    if (!vv) return;
-
-    let rafId = null;
-    const syncViewport = () => {
-      if (rafId) {
-        cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-
-      if (window.innerWidth > 768) {
-        setViewportStyle(null);
-        return;
-      }
-
-      rafId = requestAnimationFrame(() => {
-        rafId = null;
-        window.scrollTo(0, 0);
-        setViewportStyle({
-          position: 'fixed',
-          top: '0px',
-          left: '0px',
-          width: `${vv.width}px`,
-          height: `${vv.height}px`,
-          bottom: 'auto'
-        });
-
-        if (chatContainerRef.current) {
-          chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
-        }
-      });
-    };
-
-    syncViewport();
-    vv.addEventListener('resize', syncViewport);
-    vv.addEventListener('scroll', syncViewport);
-    window.addEventListener('resize', syncViewport);
-
-    return () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      vv.removeEventListener('resize', syncViewport);
-      vv.removeEventListener('scroll', syncViewport);
-      window.removeEventListener('resize', syncViewport);
-    };
-  }, []);
 
   useEffect(() => {
     const privateTypingExpiryTimers = privateTypingExpiryTimersRef.current;
@@ -2996,7 +2948,6 @@ function App() {
 
       <main
         className={`chat-stream ${!activeChat ? 'hide-mobile' : ''}`}
-        style={viewportStyle || undefined}
       >
         {activeChat ? (
           <>
@@ -3276,14 +3227,12 @@ function App() {
                     value={typedMessage} 
                     onChange={handleTypingInput} 
                     onFocus={() => {
-                      window.scrollTo(0, 0);
                       requestAnimationFrame(() => {
                         if (chatContainerRef.current) {
                           chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
                         }
                       });
                       setTimeout(() => {
-                        window.scrollTo(0, 0);
                         if (chatContainerRef.current) {
                           chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
                         }
