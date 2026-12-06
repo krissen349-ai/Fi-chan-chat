@@ -678,6 +678,7 @@ function App() {
   const messageInputRef = useRef(null);
   const pushTokenRef = useRef(null);
   const socketUserReadyRef = useRef(false);
+  const serverClockOffsetRef = useRef(0);
   const currentUserRef = useRef(currentUser);
   currentUserRef.current = currentUser;
   const activeChatRef = useRef(activeChat);
@@ -737,6 +738,36 @@ function App() {
 
   const messagesEndRef = useRef(null);
   const chatContainerRef = useRef(null);
+  const [keyboardOffset, setKeyboardOffset] = useState(0);
+
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+
+    const updateKeyboardHeight = () => {
+      const isMobile = window.innerWidth <= 768;
+      if (!isMobile) {
+        setKeyboardOffset(0);
+        return;
+      }
+      const offset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      setKeyboardOffset(offset);
+      if (chatContainerRef.current && offset > 0) {
+        chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+      }
+    };
+
+    vv.addEventListener('resize', updateKeyboardHeight);
+    vv.addEventListener('scroll', updateKeyboardHeight);
+    window.addEventListener('resize', updateKeyboardHeight);
+    updateKeyboardHeight();
+
+    return () => {
+      vv.removeEventListener('resize', updateKeyboardHeight);
+      vv.removeEventListener('scroll', updateKeyboardHeight);
+      window.removeEventListener('resize', updateKeyboardHeight);
+    };
+  }, []);
 
   useEffect(() => {
     const privateTypingExpiryTimers = privateTypingExpiryTimersRef.current;
@@ -1081,6 +1112,9 @@ function App() {
             socketUserReadyRef.current = false;
             setNotificationStatus(result?.error || 'Could not verify your sign-in with the notification server.');
             return;
+          }
+          if (typeof result?.serverTime === 'number') {
+            serverClockOffsetRef.current = result.serverTime - Date.now();
           }
           if (!result.verified) {
             socketUserReadyRef.current = false;
@@ -1497,7 +1531,11 @@ function App() {
             msgMap.set(message.id, { ...message, seenBy });
           });
 
-          const mergedList = Array.from(msgMap.values()).sort((a, b) => (a.timestampRaw || 0) - (b.timestampRaw || 0));
+          const mergedList = Array.from(msgMap.values()).sort((a, b) => {
+            const diff = (a.timestampRaw || 0) - (b.timestampRaw || 0);
+            if (diff !== 0) return diff;
+            return String(a.id || '').localeCompare(String(b.id || ''));
+          });
           return { ...prev, [activeChat.id]: mergedList };
         });
       }, (error) => console.error("Firestore Listen Error:", error));
@@ -1568,6 +1606,7 @@ function App() {
     const msgId = `msg-${Date.now()}`;
     const currentUserId = getMyId();
     const now = new Date();
+    const timestampRaw = Date.now() + serverClockOffsetRef.current;
 
     const msgObject = {
       id: msgId,
@@ -1578,7 +1617,7 @@ function App() {
       fileType: 'audio',
       timeFormatted: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       dateFormatted: now.toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' }),
-      timestampRaw: now.getTime(),
+      timestampRaw,
       seenBy: [currentUserId],
       pfp: currentUser?.pfp || null,
       reactions: {}
@@ -1599,6 +1638,7 @@ function App() {
       fileType: 'audio',
       timeFormatted: msgObject.timeFormatted,
       dateFormatted: msgObject.dateFormatted,
+      timestampRaw: msgObject.timestampRaw,
       id: msgId
     });
 
@@ -1802,6 +1842,7 @@ function App() {
     const isAiChatOnly = targetChat.type === 'ai';
     const chatId = isAiChatOnly ? AI_BOT_ID : targetChat.id;
     const now = new Date();
+    const timestampRaw = Date.now() + serverClockOffsetRef.current;
 
     const userMessage = {
       id: `ai-user-${Date.now()}`,
@@ -1810,7 +1851,7 @@ function App() {
       text: cleanedPrompt,
       timeFormatted: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       dateFormatted: now.toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' }),
-      timestampRaw: now.getTime(),
+      timestampRaw,
       pfp: currentUser?.pfp || 'https://api.dicebear.com/7.x/adventurer/svg?seed=user',
       reactions: {}
     };
@@ -1943,6 +1984,7 @@ function App() {
     const msgId = `msg-${Date.now()}`;
     const currentUserId = getMyId();
     const now = new Date();
+    const timestampRaw = Date.now() + serverClockOffsetRef.current;
 
     const msgObject = {
       id: msgId,
@@ -1951,7 +1993,7 @@ function App() {
       text: typedMessage,
       timeFormatted: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       dateFormatted: now.toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' }),
-      timestampRaw: now.getTime(), 
+      timestampRaw,
       seenBy: [currentUserId],
       pfp: currentUser?.pfp || null,
       replyTo: replyToMsg ? { id: replyToMsg.id, senderName: replyToMsg.senderName, text: replyToMsg.text || "📷 Attachment" } : null,
@@ -2063,6 +2105,7 @@ function App() {
           : file.type.startsWith('video/') ? 'video'
             : file.type.startsWith('audio/') ? 'audio' : 'file';
         const now = new Date();
+        const timestampRaw = Date.now() + serverClockOffsetRef.current;
         const msgObject = {
           id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           senderId: currentUserId,
@@ -2074,7 +2117,7 @@ function App() {
           fileSize: file.size,
           timeFormatted: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           dateFormatted: now.toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' }),
-          timestampRaw: now.getTime(),
+          timestampRaw,
           seenBy: [currentUserId],
           replyTo: reply ? { id: reply.id, senderName: reply.senderName, text: reply.text || 'Attachment' } : null,
           reactions: {}
@@ -2925,7 +2968,10 @@ function App() {
         </div>
       </aside>
 
-      <main className={`chat-stream ${!activeChat ? 'hide-mobile' : ''}`}>
+      <main
+        className={`chat-stream ${!activeChat ? 'hide-mobile' : ''}`}
+        style={keyboardOffset > 0 ? { bottom: `${keyboardOffset}px`, height: 'auto' } : undefined}
+      >
         {activeChat ? (
           <>
             <div className="chat-header">

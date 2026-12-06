@@ -634,7 +634,13 @@ io.on('connection', (socket) => {
 
         io.emit('update_users', Object.values(users));
         io.emit('update_groups', groups);
-        acknowledge?.({ ok: true, verified: Boolean(verifiedUid), userId, directoryError });
+        acknowledge?.({
+            ok: true,
+            verified: Boolean(verifiedUid),
+            userId,
+            directoryError,
+            serverTime: Date.now()
+        });
         if (verifiedUid && userId) emitFriendStateToUser(verifiedUid);
         
         if (isMongoConnected()) try {
