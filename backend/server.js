@@ -1587,6 +1587,13 @@ io.on('connection', (socket) => {
 
     socket.on('disconnect', () => {
         const disconnectedUser = users[socket.id];
+        if (firebaseAdminReady && disconnectedUser?.verifiedUid) {
+            getFirestore(firebaseAdminApp)
+                .collection('users')
+                .doc(disconnectedUser.verifiedUid)
+                .set({ lastSeen: Date.now() }, { merge: true })
+                .catch(error => console.warn('Disconnect lastSeen update failed:', error.message));
+        }
         if (disconnectedUser?.uid) {
             Object.values(activeGames).forEach(game => {
                 const playerIndex = game.players.findIndex(player =>

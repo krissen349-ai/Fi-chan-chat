@@ -476,13 +476,31 @@ function UploadedMedia({ mediaUrl, as: Element = 'img', ...props }) {
   return <Element {...props} {...{ [urlProp]: resolvedUrl || undefined }} />;
 }
 
+const formatRelativeTime = (timestamp, prefix = '', compact = false) => {
+  if (!timestamp) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+  if (diffSec < 60) return `${prefix}just now`;
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${prefix}${mins}${compact ? 'm' : 'min'} ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${prefix}${hrs}hr ago`;
+  const days = Math.floor(hrs / 24);
+  return `${prefix}${days} ${days === 1 ? 'day' : 'days'} ago`;
+};
+
 function App() {
+  const [, setTimeTick] = useState(0);
   const [showWelcomeSplash, setShowWelcomeSplash] = useState(false);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [username, setUsername] = useState('');
   const [currentUser, setCurrentUser] = useState(null);
   const [showGiftsSection, setShowGiftsSection] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => setTimeTick(tick => tick + 1), 30000);
+    return () => window.clearInterval(interval);
+  }, []);
   
   const [pushNotificationAlert, setPushNotificationAlert] = useState(null);
   const [pendingPushAction, setPendingPushAction] = useState(null);
@@ -1189,7 +1207,7 @@ function App() {
               throw new Error('Could not find this private message in Firestore.');
             }
             await Promise.all(snapshot.docs.map(messageDoc => (
-              updateDoc(messageDoc.ref, { seenBy: arrayUnion(myId) })
+              updateDoc(messageDoc.ref, { seenBy: arrayUnion(myId), seenAt: Date.now() })
             )));
           };
 
@@ -1327,6 +1345,7 @@ function App() {
         chatMsgs[msgIndex] = {
           ...chatMsgs[msgIndex],
           seenBy: [...seenBy, userId],
+          seenAt: Date.now()
         };
       }
       updated[chatId] = chatMsgs;
@@ -2573,6 +2592,20 @@ function App() {
     : null;
   const activePeerOnline = Boolean(activePeerUid
     && usersList.some(user => user.uid === activePeerUid && user.online));
+  const activePeerProfile = activePeerUid
+    ? allRegisteredUsers.find(user => user.uid === activePeerUid)
+      || usersList.find(user => user.uid === activePeerUid)
+    : null;
+  const activeLastSeen = activePeerProfile?.lastSeen;
+  const headerStatusText = activeChat?.type === 'group'
+    ? 'Public Room Channel'
+    : currentTyping?.isTyping
+      ? `${currentTyping.user || activeChat?.name} is typing...`
+      : activePeerOnline
+        ? '● Online'
+        : activeLastSeen
+          ? formatRelativeTime(activeLastSeen, 'Active ')
+          : 'Offline';
 
   return (
     <div className="app-layout" onClick={() => setActiveMenuMsgId(null)}>
@@ -2904,11 +2937,9 @@ function App() {
               )}
               <div className="header-details">
                 <h3>{activeChat.name}</h3>
-                <p className="sub-header-info">{activeChat.type === 'group'
-                  ? 'Public Room Channel'
-                  : currentTyping?.isTyping
-                    ? `${currentTyping.user || activeChat.name} is typing...`
-                    : activePeerOnline ? '● Online' : '○ Offline'}</p>
+                <p className={`sub-header-info ${activeChat.type === 'group' || activePeerOnline ? 'is-online' : 'is-offline'}`}>
+                  {headerStatusText}
+                </p>
               </div>
             </div>
 
@@ -2924,8 +2955,17 @@ function App() {
                   && msg.seenBy.some(id => id && id !== myId);
                 const isLatestMessage = index === (messages[activeChat.id] || []).length - 1; 
 
-                const displayTime = msg.timeFormatted || (msg.timestamp ? msg.timestamp : new Date(msg.timestampRaw || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
-                const displayDate = msg.dateFormatted || new Date(msg.timestampRaw || Date.now()).toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' });
+                const msgDateObj = new Date(msg.timestampRaw || Date.now());
+                const displayTime = msgDateObj.toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  hour12: true
+                });
+                const displayDate = msgDateObj.toLocaleDateString([], {
+                  day: '2-digit',
+                  month: 'short',
+                  year: 'numeric'
+                });
 
                 return (
                   <div key={msg.id || index} className={`message-row ${isMe ? 'outgoing' : 'incoming'}`}>
@@ -3006,7 +3046,9 @@ function App() {
 
                     {isMe && isLatestMessage && (
                       <span className="seen-status" style={{ color: totalSeen ? '#0095f6' : '#a3a3a3' }}>
-                        {totalSeen ? '✓ Seen' : '✓ Sent'}
+                        {totalSeen
+                          ? (msg.seenAt ? formatRelativeTime(msg.seenAt, 'Seen ', true) : '✓ Seen')
+                          : '✓ Sent'}
                       </span>
                     )}
                   </div>
