@@ -474,10 +474,14 @@ body.light-theme .avatar-modal-content, body.light-theme .custom-popup-card { ba
   .sidebar { width: 100vw; height: 100dvh; }
   .chat-stream {
     position: fixed;
-    inset: 0;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
     width: 100vw;
-    height: 100vh;
-    height: 100dvh;
+    height: var(--vv-height, 100dvh);
+    max-height: var(--vv-height, 100dvh);
+    transform: translateY(var(--vv-offset-top, 0px));
     padding-top: 60px;
     padding-bottom: env(safe-area-inset-bottom, 0px);
     overflow: hidden;
@@ -486,7 +490,7 @@ body.light-theme .avatar-modal-content, body.light-theme .custom-popup-card { ba
   }
   .chat-header {
     position: fixed;
-    top: 0;
+    top: var(--vv-offset-top, 0px);
     left: 0;
     right: 0;
     width: 100vw;
@@ -1249,35 +1253,4 @@ body.light-theme .msg-time-tag {
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
   outline: none;
-}
-
-/* Sabhi input action icons ke liye uniform glassmorphic style */
-.chat-action-btn {
-  background: transparent;
-  border: none;
-  outline: none;
-  padding: 6px;
-  border-radius: 50%;
-  font-size: 20px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.2s ease-in-out;
-  opacity: 0.85;
-  user-select: none;
-}
-
-/* Hover Effect: Soft Glassmorphic Glow */
-.chat-action-btn:hover {
-  opacity: 1;
-  background: rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  transform: translateY(-2px) scale(1.1);
-}
-
-/* Click Press Effect */
-.chat-action-btn:active {
-  transform: translateY(0) scale(0.95);
 }

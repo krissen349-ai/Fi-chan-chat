@@ -738,34 +738,30 @@ function App() {
 
   const messagesEndRef = useRef(null);
   const chatContainerRef = useRef(null);
-  const [keyboardOffset, setKeyboardOffset] = useState(0);
 
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
 
-    const updateKeyboardHeight = () => {
-      const isMobile = window.innerWidth <= 768;
-      if (!isMobile) {
-        setKeyboardOffset(0);
-        return;
+    const syncViewport = () => {
+      document.documentElement.style.setProperty('--vv-height', `${vv.height}px`);
+      document.documentElement.style.setProperty('--vv-offset-top', `${vv.offsetTop}px`);
+
+      if (document.documentElement.scrollTop !== 0) {
+        document.documentElement.scrollTop = 0;
       }
-      const offset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
-      setKeyboardOffset(offset);
-      if (chatContainerRef.current && offset > 0) {
-        chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+      if (document.body.scrollTop !== 0) {
+        document.body.scrollTop = 0;
       }
     };
 
-    vv.addEventListener('resize', updateKeyboardHeight);
-    vv.addEventListener('scroll', updateKeyboardHeight);
-    window.addEventListener('resize', updateKeyboardHeight);
-    updateKeyboardHeight();
+    syncViewport();
+    vv.addEventListener('resize', syncViewport);
+    vv.addEventListener('scroll', syncViewport);
 
     return () => {
-      vv.removeEventListener('resize', updateKeyboardHeight);
-      vv.removeEventListener('scroll', updateKeyboardHeight);
-      window.removeEventListener('resize', updateKeyboardHeight);
+      vv.removeEventListener('resize', syncViewport);
+      vv.removeEventListener('scroll', syncViewport);
     };
   }, []);
 
@@ -2968,10 +2964,7 @@ function App() {
         </div>
       </aside>
 
-      <main
-        className={`chat-stream ${!activeChat ? 'hide-mobile' : ''}`}
-        style={keyboardOffset > 0 ? { bottom: `${keyboardOffset}px`, height: 'auto' } : undefined}
-      >
+      <main className={`chat-stream ${!activeChat ? 'hide-mobile' : ''}`}>
         {activeChat ? (
           <>
             <div className="chat-header">
@@ -3243,6 +3236,13 @@ function App() {
                     placeholder={editMsg ? "Edit message..." : "Write message..."} 
                     value={typedMessage} 
                     onChange={handleTypingInput} 
+                    onFocus={() => {
+                      setTimeout(() => {
+                        const box = document.querySelector(".chat-messages-box");
+                        if (box) box.scrollTop = box.scrollHeight;
+                        window.scrollTo(0, 0);
+                      }, 80);
+                    }}
                   />
                   
                   {/* Send Button */}
