@@ -52,6 +52,233 @@ const LineIcon = ({ name, size = 19 }) => {
   );
 };
 
+const EMOJIS = [
+  "😀","😃","😄","😁","😆","😅","😂","🤣","😊","😇","🙂","🙃","😉","😌","😍","🥰","😘","😗","😙","😚","😋","😛","😝","😜","🤪","🤨","🧐","🤓","😎","🤩","🥳","😏","😒","😞","😔","😟","😕","🙁","☹️","😣","😖","😫","😩","🥺","😢","😭","😤","😠","😡","🤬","🤯","😳","🥵","🥶","😱","😨","😰","😥","😓","🤗","🤔","🤭","🤫","🤥","😶","😐","😑","😬","🙄","😯","😦","😧","😮","😲","🥱","😴","🤤","😪","😵","🤐","🥴","🤢","🤮","🤧","😷","🤒","🤕","🤑","🤠","😈","👿","👹","👺","🤡","💩","👻","💀","☠️","👽","👾","🤖","😺","😸","😹","😻","😼","😽","🙀","😿","😾","👋","👍","👎","👊","✌️","👌","🤝","🙏","💪","🔥","✨","💖","❤️","🎉","🎈"
+];
+
+const ChatInputBox = React.memo(({
+  actionsRef,
+  activeChat,
+  editMsg,
+  externalDraft,
+  isRecording,
+  recordingTime,
+  replyToMsg,
+  showEmojiPicker,
+  externalInputRef
+}) => {
+  const [text, setText] = useState('');
+  const [hasText, setHasText] = useState(false);
+  const localInputRef = useRef(null);
+  const inputRef = externalInputRef || localInputRef;
+
+  const resizeTextarea = useCallback(() => {
+    if (!inputRef.current) return;
+    inputRef.current.style.height = 'auto';
+    inputRef.current.style.height = `${Math.min(inputRef.current.scrollHeight, 110)}px`;
+  }, [inputRef]);
+
+  useEffect(() => {
+    setText(externalDraft.value);
+    setHasText(Boolean(externalDraft.value.trim()));
+    actionsRef.current.rememberDraft(externalDraft.value);
+    requestAnimationFrame(resizeTextarea);
+  }, [actionsRef, externalDraft.revision, externalDraft.value, resizeTextarea]);
+
+  useEffect(() => {
+    if (!editMsg) return;
+    const editText = editMsg.text || '';
+    setText(editText);
+    setHasText(Boolean(editText.trim()));
+    actionsRef.current.rememberDraft(editText);
+    requestAnimationFrame(() => {
+      resizeTextarea();
+      inputRef.current?.focus();
+    });
+  }, [actionsRef, editMsg, inputRef, resizeTextarea]);
+
+  useEffect(() => {
+    setText('');
+    setHasText(false);
+    actionsRef.current.rememberDraft('');
+    if (inputRef.current) inputRef.current.style.height = 'auto';
+  }, [actionsRef, activeChat?.id, inputRef]);
+
+  const handleChange = (event) => {
+    const value = event.target.value;
+    setText(value);
+    setHasText(Boolean(value.trim()));
+    actionsRef.current.rememberDraft(value);
+    resizeTextarea();
+    actionsRef.current.handleTypingInput(value);
+  };
+
+  const handleSubmit = (event) => {
+    event.preventDefault();
+    if (!text.trim()) return;
+    const trimmedText = text.trim();
+    if (
+      trimmedText.toLowerCase().startsWith('@ai')
+      && !trimmedText.replace(/^@ai\b\s*/i, '').trim()
+    ) return;
+    const submittedText = text;
+    setText('');
+    setHasText(false);
+    actionsRef.current.rememberDraft('');
+    if (inputRef.current) inputRef.current.style.height = 'auto';
+    actionsRef.current.sendMessage(submittedText);
+  };
+
+  const mentionAi = () => {
+    const nextText = text.trimStart().toLowerCase().startsWith('@ai')
+      ? text
+      : `@ai ${text}`;
+    setText(nextText);
+    setHasText(Boolean(nextText.trim()));
+    actionsRef.current.rememberDraft(nextText);
+    actionsRef.current.handleTypingInput(nextText);
+    requestAnimationFrame(resizeTextarea);
+    inputRef.current?.focus();
+  };
+
+  return (
+    <div className="chat-footer-wrapper">
+      {replyToMsg && (
+        <div className="faded-action-preview-bar">
+          <div className="preview-content">
+            <span>Replying to <b>@{replyToMsg.senderName}</b></span>
+            <p>{replyToMsg.text || "📷 Attachment"}</p>
+          </div>
+          <button type="button" className="close-preview-btn" onClick={() => actionsRef.current.cancelReply()}>✕</button>
+        </div>
+      )}
+
+      {editMsg && (
+        <div className="faded-action-preview-bar edit-mode-strip">
+          <div className="preview-content">
+            <span>Editing Message Mode</span>
+            <p>{editMsg.text}</p>
+          </div>
+          <button type="button" className="close-preview-btn" onClick={() => actionsRef.current.cancelEdit()}>✕</button>
+        </div>
+      )}
+
+      {showEmojiPicker && (
+        <div className="emoji-picker-panel animate-fade">
+          <div className="emoji-picker-header">
+            <span>Select Emoji ✨</span>
+            <button type="button" className="emoji-picker-close" onClick={() => actionsRef.current.closeEmojiPicker()}>✕</button>
+          </div>
+          <div className="emoji-grid">
+            {EMOJIS.map(emoji => (
+              <span
+                key={emoji}
+                className="emoji-picker-item"
+                onClick={() => actionsRef.current.selectEmoji(emoji)}
+              >
+                {emoji}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {isRecording ? (
+        <div className="voice-recording-panel animate-fade">
+          <div className="voice-visualizer">
+            <span className="recording-dot"></span>
+            <div className="bouncing-bars">
+              <span className="bar"></span>
+              <span className="bar"></span>
+              <span className="bar"></span>
+              <span className="bar"></span>
+              <span className="bar"></span>
+              <span className="bar"></span>
+            </div>
+            <span className="recording-timer">{actionsRef.current.formatRecordingTime(recordingTime)}</span>
+          </div>
+          <div className="voice-controls">
+            <button type="button" className="voice-cancel-btn" onClick={() => actionsRef.current.cancelRecording()}>
+              🗑️ Cancel
+            </button>
+            <button type="button" className="voice-send-btn" onClick={() => actionsRef.current.stopRecording()}>
+              🚀 Send Voice
+            </button>
+          </div>
+        </div>
+      ) : (
+        <form className={`chat-input-bar ${hasText ? 'has-text' : ''}`} onSubmit={handleSubmit}>
+          <button
+            type="button"
+            className="chat-action-btn ai-action-btn"
+            onClick={mentionAi}
+            title="Mention AI"
+            aria-label="Mention AI"
+          >
+            <LineIcon name="bot" />
+          </button>
+
+          <label htmlFor="image-input" className="chat-action-btn hide-on-mobile-type" title="Attach File" aria-label="Attach File">
+            <LineIcon name="paperclip" />
+          </label>
+          <input
+            type="file"
+            accept="*/*"
+            multiple
+            onChange={(event) => actionsRef.current.fileUpload(event)}
+            style={{ display: 'none' }}
+            id="image-input"
+          />
+
+          <button
+            type="button"
+            className="chat-action-btn hide-on-mobile-type"
+            onClick={() => actionsRef.current.startGame()}
+            title="Play Game"
+            aria-label="Play Game"
+          >
+            <LineIcon name="gamepad" />
+          </button>
+
+          <button
+            type="button"
+            className="chat-action-btn hide-on-mobile-type"
+            onClick={() => actionsRef.current.startRecording()}
+            title="Record Voice Message"
+            aria-label="Record Voice Message"
+          >
+            <LineIcon name="mic" />
+          </button>
+
+          <textarea
+            ref={inputRef}
+            rows={1}
+            className="chat-auto-textarea"
+            placeholder={editMsg ? "Edit message..." : "Write message..."}
+            value={text}
+            onChange={handleChange}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey && window.innerWidth > 768) {
+                event.preventDefault();
+                handleSubmit(event);
+              }
+            }}
+          />
+
+          <button
+            type="submit"
+            className="send-rocket-btn"
+            title={editMsg ? 'Save message' : 'Send message'}
+            aria-label={editMsg ? 'Save message' : 'Send message'}
+          >
+            {editMsg ? "✓" : <LineIcon name="send" size={18} />}
+          </button>
+        </form>
+      )}
+    </div>
+  );
+});
+
 const getBackendBaseUrl = () => {
   const configured = process.env.REACT_APP_BACKEND_URL?.trim();
   const browserHost = typeof window !== 'undefined' ? window.location.hostname : '';
@@ -635,7 +862,7 @@ function App() {
       reactions: {}
     }]
   });
-  const [typedMessage, setTypedMessage] = useState('');
+  const [externalDraft, setExternalDraft] = useState({ value: '', revision: 0 });
   
   const [typingStatus, setTypingStatus] = useState({});
   const [activeMenuMsgId, setActiveMenuMsgId] = useState(null); 
@@ -677,6 +904,18 @@ function App() {
   const [isAiThinking, setIsAiThinking] = useState(false);
   const timerRef = useRef(null);
   const messageInputRef = useRef(null);
+  const composerDraftRef = useRef('');
+  const composerActionsRef = useRef({});
+  const rememberComposerDraft = useCallback((value) => {
+    composerDraftRef.current = value;
+  }, []);
+  const updateComposerDraft = useCallback((valueOrUpdater) => {
+    const value = typeof valueOrUpdater === 'function'
+      ? valueOrUpdater(composerDraftRef.current)
+      : valueOrUpdater;
+    composerDraftRef.current = value;
+    setExternalDraft(current => ({ value, revision: current.revision + 1 }));
+  }, []);
   const pushTokenRef = useRef(null);
   const socketUserReadyRef = useRef(false);
   const serverClockOffsetRef = useRef(0);
@@ -807,10 +1046,6 @@ function App() {
     'Amaya', 'Brian', 'Chloe', 'Daniel', 'Emily', 'George', 'Heidi', 'Ian', 'Jessica', 
     'Kevin', 'Lily', 'Max','Asher', 'Sasha', 'Cody', 'Luna', 'Ryder', 'Zane', 'Hazel', 
     'Gideon', 'Xander', 'Sierra', 'Dustin', 'Kira', 'Nolan', 'Olivia', 'Tristan', 'Veda', 'Wyatt', 'Felix'
-  ];
-
- const EMOJIS = [
-    "😀","😃","😄","😁","😆","😅","😂","🤣","😊","😇","🙂","🙃","😉","😌","😍","🥰","😘","😗","😙","😚","😋","😛","😝","😜","🤪","🤨","🧐","🤓","😎","🤩","🥳","😏","😒","😞","😔","😟","😕","🙁","☹️","😣","😖","😫","😩","🥺","😢","😭","😤","😠","😡","🤬","🤯","😳","🥵","🥶","😱","😨","😰","😥","😓","🤗","🤔","🤭","🤫","🤥","😶","😐","😑","😬","🙄","😯","😦","😧","😮","😲","🥱","😴","🤤","😪","😵","🤐","🥴","🤢","🤮","🤧","😷","🤒","🤕","🤑","🤠","😈","👿","👹","👺","🤡","💩","👻","💀","☠️","👽","👾","🤖","😺","😸","😹","😻","😼","😽","🙀","😿","😾","👋","👍","👎","👊","✌️","👌","🤝","🙏","💪","🔥","✨","💖","❤️","🎉","🎈"
   ];
 
   const getAiBackendUrl = () => getBackendBaseUrl();
@@ -2153,22 +2388,21 @@ function App() {
     }
   };
 
-  const sendMessage = async (e) => {
-    e.preventDefault();
-    if (!typedMessage.trim() || !activeChat) return;
+  const sendMessageText = async (messageText) => {
+    if (!messageText.trim() || !activeChat) return;
 
-    const mentionText = typedMessage.trim();
+    const mentionText = messageText.trim();
     if (mentionText.toLowerCase().startsWith('@ai')) {
       const prompt = mentionText.replace(/^@ai\b\s*/i, '').trim();
       if (!prompt) return;
-      setTypedMessage('');
+      updateComposerDraft('');
       await sendAiReply(prompt, activeChat);
       return;
     }
 
     if (editMsg) {
       const targetMsgId = editMsg.id;
-      const updatedText = typedMessage.trim();
+      const updatedText = messageText.trim();
       const targetChat = activeChat;
 
       setMessages(previous => ({
@@ -2186,7 +2420,7 @@ function App() {
         newText: updatedText
       });
       setEditMsg(null);
-      setTypedMessage('');
+      updateComposerDraft('');
 
       const isGlobal = targetChat.id === 'global-group'
         || targetChat.id === 'global'
@@ -2221,7 +2455,7 @@ function App() {
       id: msgId,
       senderId: currentUserId, 
       senderName: currentUser?.username || "User",
-      text: typedMessage,
+      text: messageText,
       timeFormatted: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       dateFormatted: now.toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' }),
       timestampRaw,
@@ -2231,11 +2465,11 @@ function App() {
       reactions: {}
     };
 
-    const textToSend = typedMessage;
+    const textToSend = messageText;
     const replyTarget = replyToMsg;
 
     if (activeChat.type === 'private' && replyTarget?.fromPush) {
-      setTypedMessage('');
+      updateComposerDraft('');
       setReplyToMsg(null);
       setShowEmojiPicker(false);
       try {
@@ -2269,14 +2503,14 @@ function App() {
         stopPrivateTyping(activeChat.id);
       } catch (error) {
         console.error('Push reply send failed:', error);
-        setTypedMessage(textToSend);
+        updateComposerDraft(textToSend);
         setReplyToMsg(replyTarget);
         triggerInAppAlert({ title: 'Reply failed', message: error.message });
       }
       return;
     }
 
-    setTypedMessage('');
+    updateComposerDraft('');
     setReplyToMsg(null);
     setShowEmojiPicker(false);
 
@@ -2443,10 +2677,10 @@ function App() {
     setGameInvite(null);
   };
 
-  const handleTypingInput = (e) => {
-    setTypedMessage(e.target.value);
+  const handleTypingInput = (value) => {
+    rememberComposerDraft(value);
     if (!activeChat) return;
-    const isTyping = e.target.value.length > 0;
+    const isTyping = value.length > 0;
     if (activeChat.type !== 'private') {
       socket.emit('typing', { chatId: activeChat.id, username: currentUser?.username || 'User', isTyping });
       return;
@@ -2688,6 +2922,25 @@ function App() {
         alert(`Login Fail: ${error.message}`);
       }
     }
+  };
+
+  composerActionsRef.current = {
+    rememberDraft: rememberComposerDraft,
+    handleTypingInput,
+    sendMessage: sendMessageText,
+    cancelEdit: () => {
+      setEditMsg(null);
+      updateComposerDraft('');
+    },
+    fileUpload: handleFileUpload,
+    startGame: handleStartGameClick,
+    startRecording,
+    formatRecordingTime,
+    cancelRecording,
+    stopRecording,
+    cancelReply: () => setReplyToMsg(null),
+    closeEmojiPicker: () => setShowEmojiPicker(false),
+    selectEmoji: emoji => updateComposerDraft(previous => previous + emoji)
   };
 
   if (authLoading) {
@@ -3333,7 +3586,7 @@ function App() {
                             <div className="menu-actions-list">
                               <button onClick={() => { setReplyToMsg(msg); setEditMsg(null); setActiveMenuMsgId(null); }}>↩️ Reply</button>
                               {msg.text && <button onClick={() => executeCopy(msg.text)}>📋 Copy</button>}
-                              {isMe && msg.text && <button onClick={() => { setEditMsg(msg); setReplyToMsg(null); setTypedMessage(msg.text); setActiveMenuMsgId(null); }}>✏️ Edit Message</button>}
+                              {isMe && msg.text && <button onClick={() => { setEditMsg(msg); setReplyToMsg(null); updateComposerDraft(msg.text); setActiveMenuMsgId(null); }}>✏️ Edit Message</button>}
                               {isMe && <button className="delete-menu-btn" onClick={() => handleDelete(msg.id)}>🗑️ Delete</button>}
                             </div>
                           </div>
@@ -3370,158 +3623,17 @@ function App() {
 
             <button className="smart-scroll-toggle-btn" onClick={toggleScroll}>{scrollDirectionUp ? '↑' : '↓'}</button>
 
-            <div className="chat-footer-wrapper">
-              {replyToMsg && (
-                <div className="faded-action-preview-bar">
-                  <div className="preview-content">
-                    <span>Replying to <b>@{replyToMsg.senderName}</b></span>
-                    <p>{replyToMsg.text || "📷 Attachment"}</p>
-                  </div>
-                  <button className="close-preview-btn" onClick={() => setReplyToMsg(null)}>✕</button>
-                </div>
-              )}
-
-              {editMsg && (
-                <div className="faded-action-preview-bar edit-mode-strip">
-                  <div className="preview-content">
-                    <span>Editing Message Mode</span>
-                    <p>{editMsg.text}</p>
-                  </div>
-                  <button className="close-preview-btn" onClick={() => { setEditMsg(null); setTypedMessage(''); }}>✕</button>
-                </div>
-              )}
-
-              {showEmojiPicker && (
-                <div className="emoji-picker-panel animate-fade">
-                  <div className="emoji-picker-header">
-                    <span>Select Emoji ✨</span>
-                    <button className="emoji-picker-close" onClick={() => setShowEmojiPicker(false)}>✕</button>
-                  </div>
-                  <div className="emoji-grid">
-                    {EMOJIS.map(emoji => (
-                      <span 
-                        key={emoji} 
-                        className="emoji-picker-item" 
-                        onClick={() => setTypedMessage(prev => prev + emoji)}
-                      >
-                        {emoji}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {isRecording ? (
-                <div className="voice-recording-panel animate-fade">
-                  <div className="voice-visualizer">
-                    <span className="recording-dot"></span>
-                    <div className="bouncing-bars">
-                      <span className="bar"></span>
-                      <span className="bar"></span>
-                      <span className="bar"></span>
-                      <span className="bar"></span>
-                      <span className="bar"></span>
-                      <span className="bar"></span>
-                    </div>
-                    <span className="recording-timer">{formatRecordingTime(recordingTime)}</span>
-                  </div>
-                  <div className="voice-controls">
-                    <button type="button" className="voice-cancel-btn" onClick={cancelRecording}>
-                      🗑️ Cancel
-                    </button>
-                    <button type="button" className="voice-send-btn" onClick={stopRecording}>
-                      🚀 Send Voice
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <form className="chat-input-bar" onSubmit={sendMessage}>
-                  {/* AI Assistant Button */}
-                  <button
-                    type="button"
-                    className="chat-action-btn ai-action-btn"
-                    onClick={() => {
-                      setTypedMessage((currentText) => {
-                        const trimmedText = currentText.trimStart();
-                        return trimmedText.toLowerCase().startsWith('@ai')
-                          ? currentText
-                          : `@ai ${currentText}`;
-                      });
-                    }}
-                    title="Mention AI"
-                    aria-label="Mention AI"
-                  >
-                    <LineIcon name="bot" />
-                  </button>
-                  
-                  {/* File Button */}
-                  <label htmlFor="image-input" className="chat-action-btn" title="Attach File" aria-label="Attach File">
-                    <LineIcon name="paperclip" />
-                  </label>
-                  <input 
-                    type="file" 
-                    accept="*/*"
-                    multiple
-                    onChange={handleFileUpload} 
-                    style={{ display: 'none' }} 
-                    id="image-input" 
-                  />
-
-                  {/* Game Button Updated */}
-                    <button 
-                      type="button" 
-                      className="chat-action-btn" 
-                      onClick={handleStartGameClick} 
-                      title="Play Game"
-                    >
-                      <LineIcon name="gamepad" />
-                    </button>
-
-                  {/* Voice Mic Button */}
-                  <button 
-                    type="button" 
-                    className="chat-action-btn" 
-                    onClick={startRecording}
-                    title="Record Voice Message"
-                  >
-                    <LineIcon name="mic" />
-                  </button>
-
-                  {/* Message Input */}
-                  <textarea
-                    ref={messageInputRef}
-                    rows={1}
-                    placeholder={editMsg ? "Edit message..." : "Write message..."}
-                    value={typedMessage}
-                    onChange={handleTypingInput}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
-                        e.preventDefault();
-                        sendMessage(e);
-                      }
-                    }}
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      padding: '10px 12px',
-                      background: 'transparent',
-                      border: 0,
-                      color: theme === 'light' ? '#000' : '#fff',
-                      outline: 'none',
-                      fontSize: '15px',
-                      resize: 'none',
-                      overflowY: 'hidden',
-                      lineHeight: '1.3'
-                    }}
-                  />
-                  
-                  {/* Send Button */}
-                  <button type="submit" className="send-rocket-btn" title={editMsg ? 'Save message' : 'Send message'} aria-label={editMsg ? 'Save message' : 'Send message'}>
-                    {editMsg ? "✓" : <LineIcon name="send" size={18} />}
-                  </button>
-                </form>
-              )}
-            </div>
+            <ChatInputBox
+              actionsRef={composerActionsRef}
+              activeChat={activeChat}
+              editMsg={editMsg}
+              externalDraft={externalDraft}
+              isRecording={isRecording}
+              recordingTime={recordingTime}
+              replyToMsg={replyToMsg}
+              showEmojiPicker={showEmojiPicker}
+              externalInputRef={messageInputRef}
+            />
           </>
         ) : (
           <div className="empty-chat-state">
