@@ -1974,18 +1974,60 @@ function App() {
     });
   }, [isLoggedIn, pendingPushAction, selectChatById, triggerInAppAlert]);
 
-  const handleReaction = (messageId, emoji) => {
+  const handleReaction = async (messageId, emoji) => {
     if (!activeChat) return;
     const myId = getMyId();
+    const targetChat = activeChat;
+    const currentMessages = messages[targetChat.id] || [];
+    const targetMessage = currentMessages.find(message => message.id === messageId);
+    if (!targetMessage) return;
+
+    const updatedReactions = { ...(targetMessage.reactions || {}) };
+    if (updatedReactions[myId] === emoji) {
+      delete updatedReactions[myId];
+    } else {
+      updatedReactions[myId] = emoji;
+    }
+
+    setMessages(previous => ({
+      ...previous,
+      [targetChat.id]: (previous[targetChat.id] || []).map(message => (
+        message.id === messageId
+          ? { ...message, reactions: updatedReactions }
+          : message
+      ))
+    }));
 
     socket.emit('react_message', {
-      chatId: activeChat.id,
+      chatId: targetChat.id,
       messageId,
       userId: myId,
       emoji
     });
 
     setActiveMenuMsgId(null);
+
+    const isGlobal = targetChat.id === 'global-group'
+      || targetChat.id === 'global'
+      || targetChat.name === 'Global Group';
+    if (!isGlobal && targetChat.type === 'private') {
+      try {
+        const reactionQuery = query(
+          collection(db, 'private_chats', targetChat.id, 'messages'),
+          where('id', '==', messageId)
+        );
+        const snapshot = await getDocs(reactionQuery);
+        if (snapshot.empty) {
+          throw new Error('Could not find this private message in Firestore.');
+        }
+        await Promise.all(snapshot.docs.map(docSnap => (
+          updateDoc(docSnap.ref, { reactions: updatedReactions })
+        )));
+      } catch (error) {
+        console.error('Firestore Reaction Save Error:', error);
+        setNotificationStatus(`Could not save reaction: ${error.message || 'Firestore update failed.'}`);
+      }
+    }
   };
 
   const sendAiReply = async (prompt, targetChat = activeChat) => {
@@ -2125,13 +2167,48 @@ function App() {
     }
 
     if (editMsg) {
+      const targetMsgId = editMsg.id;
+      const updatedText = typedMessage.trim();
+      const targetChat = activeChat;
+
+      setMessages(previous => ({
+        ...previous,
+        [targetChat.id]: (previous[targetChat.id] || []).map(message => (
+          message.id === targetMsgId
+            ? { ...message, text: updatedText, isEdited: true }
+            : message
+        ))
+      }));
+
       socket.emit('edit_message', {
-        chatId: activeChat.id,
-        messageId: editMsg.id,
-        newText: typedMessage
+        chatId: targetChat.id,
+        messageId: targetMsgId,
+        newText: updatedText
       });
       setEditMsg(null);
       setTypedMessage('');
+
+      const isGlobal = targetChat.id === 'global-group'
+        || targetChat.id === 'global'
+        || targetChat.name === 'Global Group';
+      if (!isGlobal && targetChat.type === 'private') {
+        try {
+          const editQuery = query(
+            collection(db, 'private_chats', targetChat.id, 'messages'),
+            where('id', '==', targetMsgId)
+          );
+          const snapshot = await getDocs(editQuery);
+          if (snapshot.empty) {
+            throw new Error('Could not find this private message in Firestore.');
+          }
+          await Promise.all(snapshot.docs.map(docSnap => (
+            updateDoc(docSnap.ref, { text: updatedText, isEdited: true })
+          )));
+        } catch (error) {
+          console.error('Firestore Edit Save Error:', error);
+          setNotificationStatus(`Could not save edited message: ${error.message || 'Firestore update failed.'}`);
+        }
+      }
       return;
     }
 

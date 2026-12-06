@@ -62,6 +62,24 @@ service cloud.firestore {
         );
     }
 
+    function isValidPrivateReactionUpdate() {
+      let oldReactions = resource.data.get('reactions', {});
+      let newReactions = request.resource.data.get('reactions', {});
+      let changedKeys = newReactions.diff(oldReactions).affectedKeys();
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+        && oldReactions is map
+        && newReactions is map
+        && changedKeys.size() == 1
+        && changedKeys.hasOnly([request.auth.uid])
+        && (
+          !(request.auth.uid in newReactions)
+          || (
+            newReactions[request.auth.uid] is string
+            && newReactions[request.auth.uid].size() <= 16
+          )
+        );
+    }
+
     function isPrivateFileChunk(messageId, messageData) {
       return messageId.matches('^fi-file-.*$')
         || messageData.keys().hasAny([
@@ -171,6 +189,7 @@ service cloud.firestore {
         && (
           resource.data.senderId == request.auth.uid
           || isValidPrivateSeenUpdate()
+          || isValidPrivateReactionUpdate()
         );
 
       allow delete: if isFriendPrivateChatParticipant(chatId)
