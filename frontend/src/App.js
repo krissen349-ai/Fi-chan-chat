@@ -758,10 +758,11 @@ function App() {
 
       rafId = requestAnimationFrame(() => {
         rafId = null;
+        window.scrollTo(0, 0);
         setViewportStyle({
           position: 'fixed',
-          top: `${vv.offsetTop}px`,
-          left: `${vv.offsetLeft}px`,
+          top: '0px',
+          left: '0px',
           width: `${vv.width}px`,
           height: `${vv.height}px`,
           bottom: 'auto'
@@ -3265,16 +3266,24 @@ function App() {
                   <input 
                     ref={messageInputRef}
                     type="text" 
+                    name="chat_message_box"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="sentences"
+                    spellCheck={false}
+                    enterKeyHint="send"
                     placeholder={editMsg ? "Edit message..." : "Write message..."} 
                     value={typedMessage} 
                     onChange={handleTypingInput} 
                     onFocus={() => {
+                      window.scrollTo(0, 0);
                       requestAnimationFrame(() => {
                         if (chatContainerRef.current) {
                           chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
                         }
                       });
                       setTimeout(() => {
+                        window.scrollTo(0, 0);
                         if (chatContainerRef.current) {
                           chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
                         }
