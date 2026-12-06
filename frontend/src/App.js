@@ -738,30 +738,41 @@ function App() {
 
   const messagesEndRef = useRef(null);
   const chatContainerRef = useRef(null);
+  const [viewportStyle, setViewportStyle] = useState(null);
 
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
 
     const syncViewport = () => {
-      document.documentElement.style.setProperty('--vv-height', `${vv.height}px`);
-      document.documentElement.style.setProperty('--vv-offset-top', `${vv.offsetTop}px`);
-
-      if (document.documentElement.scrollTop !== 0) {
-        document.documentElement.scrollTop = 0;
+      if (window.innerWidth > 768) {
+        setViewportStyle(null);
+        return;
       }
-      if (document.body.scrollTop !== 0) {
-        document.body.scrollTop = 0;
+
+      setViewportStyle({
+        position: 'fixed',
+        top: `${Math.round(vv.offsetTop)}px`,
+        left: `${Math.round(vv.offsetLeft)}px`,
+        width: `${Math.round(vv.width)}px`,
+        height: `${Math.round(vv.height)}px`,
+        bottom: 'auto'
+      });
+
+      if (chatContainerRef.current) {
+        chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
       }
     };
 
     syncViewport();
     vv.addEventListener('resize', syncViewport);
     vv.addEventListener('scroll', syncViewport);
+    window.addEventListener('resize', syncViewport);
 
     return () => {
       vv.removeEventListener('resize', syncViewport);
       vv.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('resize', syncViewport);
     };
   }, []);
 
@@ -1524,7 +1535,14 @@ function App() {
               ...(Array.isArray(currentMessage?.seenBy) ? currentMessage.seenBy : []),
               ...rememberedSeenBy
             ]));
-            msgMap.set(message.id, { ...message, seenBy });
+            const currentUid = auth.currentUser?.uid;
+            const seenAt = message.seenAt || currentMessage?.seenAt || (
+              message.senderId === currentUid
+              && seenBy.some(id => id && id !== currentUid)
+                ? Date.now()
+                : undefined
+            );
+            msgMap.set(message.id, { ...message, seenBy, seenAt });
           });
 
           const mergedList = Array.from(msgMap.values()).sort((a, b) => {
@@ -1895,6 +1913,7 @@ function App() {
 
       const replyText = payload.reply || 'I am here if you want to talk again.';
       const replyTime = new Date();
+      const aiTimestampRaw = Date.now() + serverClockOffsetRef.current;
       const aiMessage = {
         id: `ai-bot-${Date.now()}`,
         senderId: AI_BOT_ID,
@@ -1902,7 +1921,7 @@ function App() {
         text: replyText,
         timeFormatted: replyTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         dateFormatted: replyTime.toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' }),
-        timestampRaw: replyTime.getTime(),
+        timestampRaw: aiTimestampRaw,
         pfp: AI_BOT.pfp,
         reactions: {}
       };
@@ -1939,7 +1958,7 @@ function App() {
         text: `I hit a problem: ${error.message}. Please add OPENAI_API_KEY or GEMINI_API_KEY in the backend env and try again.`,
         timeFormatted: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         dateFormatted: new Date().toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' }),
-        timestampRaw: Date.now(),
+        timestampRaw: Date.now() + serverClockOffsetRef.current,
         pfp: AI_BOT.pfp,
         reactions: {}
       };
@@ -2964,7 +2983,10 @@ function App() {
         </div>
       </aside>
 
-      <main className={`chat-stream ${!activeChat ? 'hide-mobile' : ''}`}>
+      <main
+        className={`chat-stream ${!activeChat ? 'hide-mobile' : ''}`}
+        style={viewportStyle || undefined}
+      >
         {activeChat ? (
           <>
             <div className="chat-header">
@@ -3086,7 +3108,7 @@ function App() {
                     {isMe && isLatestMessage && (
                       <span className="seen-status" style={{ color: totalSeen ? '#0095f6' : '#a3a3a3' }}>
                         {totalSeen
-                          ? (msg.seenAt ? formatRelativeTime(msg.seenAt, 'Seen ', true) : '✓ Seen')
+                          ? formatRelativeTime(msg.seenAt || Date.now(), 'Seen ', true)
                           : '✓ Sent'}
                       </span>
                     )}

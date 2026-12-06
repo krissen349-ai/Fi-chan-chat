@@ -474,23 +474,17 @@ body.light-theme .avatar-modal-content, body.light-theme .custom-popup-card { ba
   .sidebar { width: 100vw; height: 100dvh; }
   .chat-stream {
     position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
+    inset: 0;
     width: 100vw;
-    height: var(--vv-height, 100dvh);
-    max-height: var(--vv-height, 100dvh);
-    transform: translateY(var(--vv-offset-top, 0px));
+    height: 100dvh;
     padding-top: 60px;
-    padding-bottom: env(safe-area-inset-bottom, 0px);
     overflow: hidden;
     display: flex !important;
     flex-direction: column;
   }
   .chat-header {
     position: fixed;
-    top: var(--vv-offset-top, 0px);
+    top: 0;
     left: 0;
     right: 0;
     width: 100vw;
@@ -503,7 +497,7 @@ body.light-theme .avatar-modal-content, body.light-theme .custom-popup-card { ba
     flex: 0 0 auto;
     min-width: 0;
     background: var(--bg-sidebar);
-    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-bottom: 0;
   }
   .chat-input-bar {
     margin: 6px 10px;
