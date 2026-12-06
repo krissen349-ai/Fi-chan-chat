@@ -738,6 +738,55 @@ function App() {
 
   const messagesEndRef = useRef(null);
   const chatContainerRef = useRef(null);
+  const [viewportStyle, setViewportStyle] = useState(null);
+
+  useEffect(() => {
+    const meta = document.querySelector('meta[name="viewport"]');
+    if (meta) {
+      meta.setAttribute(
+        'content',
+        'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content'
+      );
+    }
+
+    const vv = window.visualViewport;
+    if (!vv) return;
+
+    const syncViewport = () => {
+      if (window.innerWidth > 768) {
+        setViewportStyle(null);
+        return;
+      }
+
+      window.scrollTo(0, 0);
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+
+      setViewportStyle({
+        position: 'fixed',
+        top: `${vv.offsetTop}px`,
+        left: '0px',
+        width: `${vv.width}px`,
+        height: `${vv.height}px`,
+        bottom: 'auto'
+      });
+
+      if (chatContainerRef.current) {
+        chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+      }
+    };
+
+    syncViewport();
+    vv.addEventListener('resize', syncViewport);
+    vv.addEventListener('scroll', syncViewport);
+    window.addEventListener('scroll', syncViewport, { passive: true });
+
+    return () => {
+      vv.removeEventListener('resize', syncViewport);
+      vv.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('scroll', syncViewport);
+    };
+  }, []);
 
   useEffect(() => {
     const privateTypingExpiryTimers = privateTypingExpiryTimersRef.current;
@@ -2948,6 +2997,7 @@ function App() {
 
       <main
         className={`chat-stream ${!activeChat ? 'hide-mobile' : ''}`}
+        style={viewportStyle || undefined}
       >
         {activeChat ? (
           <>
@@ -3214,29 +3264,30 @@ function App() {
                   </button>
 
                   {/* Message Input */}
-                  <input 
+                  <textarea
                     ref={messageInputRef}
-                    type="text" 
-                    name="chat_message_box"
-                    autoComplete="off"
-                    autoCorrect="off"
-                    autoCapitalize="sentences"
-                    spellCheck={false}
-                    enterKeyHint="send"
-                    placeholder={editMsg ? "Edit message..." : "Write message..."} 
-                    value={typedMessage} 
-                    onChange={handleTypingInput} 
-                    onFocus={() => {
-                      requestAnimationFrame(() => {
-                        if (chatContainerRef.current) {
-                          chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
-                        }
-                      });
-                      setTimeout(() => {
-                        if (chatContainerRef.current) {
-                          chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
-                        }
-                      }, 150);
+                    rows={1}
+                    placeholder={editMsg ? "Edit message..." : "Write message..."}
+                    value={typedMessage}
+                    onChange={handleTypingInput}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        sendMessage(e);
+                      }
+                    }}
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      padding: '10px 12px',
+                      background: 'transparent',
+                      border: 0,
+                      color: theme === 'light' ? '#000' : '#fff',
+                      outline: 'none',
+                      fontSize: '15px',
+                      resize: 'none',
+                      overflowY: 'hidden',
+                      lineHeight: '1.3'
                     }}
                   />
                   
