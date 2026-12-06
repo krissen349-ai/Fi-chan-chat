@@ -744,47 +744,28 @@ function App() {
     const vv = window.visualViewport;
     if (!vv) return;
 
-    let rafId = null;
-    const syncViewport = () => {
-      if (rafId) {
-        cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-
+    const updateHeight = () => {
       if (window.innerWidth > 768) {
         setViewportStyle(null);
         return;
       }
 
-      rafId = requestAnimationFrame(() => {
-        rafId = null;
-        setViewportStyle({
-          position: 'fixed',
-          top: `${vv.offsetTop}px`,
-          left: `${vv.offsetLeft}px`,
-          width: `${vv.width}px`,
-          height: `${vv.height}px`,
-          bottom: 'auto'
-        });
+      setViewportStyle({ height: `${Math.round(vv.height)}px` });
 
-        if (chatContainerRef.current) {
-          chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
-        }
-      });
+      if (chatContainerRef.current) {
+        chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+      }
     };
 
-    syncViewport();
-    vv.addEventListener('resize', syncViewport);
-    vv.addEventListener('scroll', syncViewport);
-    window.addEventListener('resize', syncViewport);
+    updateHeight();
+    vv.addEventListener('resize', updateHeight);
+    window.addEventListener('resize', updateHeight);
 
     return () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      vv.removeEventListener('resize', syncViewport);
-      vv.removeEventListener('scroll', syncViewport);
-      window.removeEventListener('resize', syncViewport);
+      vv.removeEventListener('resize', updateHeight);
+      window.removeEventListener('resize', updateHeight);
     };
-  }, []);
+  }, [activeChat]);
 
   useEffect(() => {
     const privateTypingExpiryTimers = privateTypingExpiryTimersRef.current;
