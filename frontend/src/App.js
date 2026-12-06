@@ -495,6 +495,7 @@ function App() {
   const [username, setUsername] = useState('');
   const [currentUser, setCurrentUser] = useState(null);
   const [showGiftsSection, setShowGiftsSection] = useState(false);
+  const [exitToast, setExitToast] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
   useEffect(() => {
@@ -683,6 +684,8 @@ function App() {
   currentUserRef.current = currentUser;
   const activeChatRef = useRef(activeChat);
   activeChatRef.current = activeChat;
+  const lastBackPressRef = useRef(0);
+  const exitToastTimerRef = useRef(null);
 
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return;
@@ -1002,6 +1005,130 @@ function App() {
       del('chat_active_chat').catch(err => console.error("IDB Del Error:", err));
     }
   }, [stopPrivateTyping]);
+
+  const hasOpenScreen = Boolean(
+    showGiftsSection
+    || activeChat
+    || showGamesLobby
+    || gameSession
+    || gameInvite
+    || showProfileModal
+    || showNewGroupModal
+    || showAvatarModal
+    || showEmojiPicker
+  );
+
+  useEffect(() => {
+    if (!isLoggedIn) return;
+    window.history.replaceState({ fiChanBase: true }, '');
+    window.history.pushState({ fiChanGuard: true }, '');
+  }, [isLoggedIn]);
+
+  useEffect(() => {
+    if (!hasOpenScreen) return;
+    lastBackPressRef.current = 0;
+    setExitToast(false);
+    if (exitToastTimerRef.current) {
+      window.clearTimeout(exitToastTimerRef.current);
+      exitToastTimerRef.current = null;
+    }
+  }, [hasOpenScreen]);
+
+  useEffect(() => {
+    if (!isLoggedIn) return;
+
+    const closeOpenScreen = (close) => {
+      lastBackPressRef.current = 0;
+      setExitToast(false);
+      if (exitToastTimerRef.current) {
+        window.clearTimeout(exitToastTimerRef.current);
+        exitToastTimerRef.current = null;
+      }
+      close();
+      window.history.pushState({ fiChanGuard: true }, '');
+    };
+
+    const handleMobileBack = () => {
+      if (showGiftsSection) {
+        closeOpenScreen(() => setShowGiftsSection(false));
+        return;
+      }
+
+      if (showEmojiPicker) {
+        closeOpenScreen(() => setShowEmojiPicker(false));
+        return;
+      }
+      if (showAvatarModal) {
+        closeOpenScreen(() => setShowAvatarModal(false));
+        return;
+      }
+      if (showProfileModal) {
+        closeOpenScreen(() => setShowProfileModal(null));
+        return;
+      }
+      if (showNewGroupModal) {
+        closeOpenScreen(() => setShowNewGroupModal(false));
+        return;
+      }
+      if (showGamesLobby) {
+        closeOpenScreen(() => setShowGamesLobby(false));
+        return;
+      }
+      if (gameInvite) {
+        closeOpenScreen(() => setGameInvite(null));
+        return;
+      }
+      if (gameSession) {
+        socket.emit('leave_game', { gameRoomId: gameSession.gameRoomId });
+        closeOpenScreen(() => setGameSession(null));
+        return;
+      }
+
+      if (activeChatRef.current) {
+        closeOpenScreen(() => setActiveChat(null));
+        return;
+      }
+
+      const now = Date.now();
+      if (now - lastBackPressRef.current < 2000) {
+        setExitToast(false);
+        if (exitToastTimerRef.current) {
+          window.clearTimeout(exitToastTimerRef.current);
+          exitToastTimerRef.current = null;
+        }
+        window.history.back();
+      } else {
+        lastBackPressRef.current = now;
+        setExitToast(true);
+        window.history.pushState({ fiChanGuard: true }, '');
+        exitToastTimerRef.current = window.setTimeout(() => {
+          setExitToast(false);
+          exitToastTimerRef.current = null;
+        }, 2000);
+      }
+    };
+
+    window.addEventListener('popstate', handleMobileBack);
+    return () => window.removeEventListener('popstate', handleMobileBack);
+  }, [
+    isLoggedIn,
+    showGiftsSection,
+    showEmojiPicker,
+    showAvatarModal,
+    showProfileModal,
+    showNewGroupModal,
+    showGamesLobby,
+    gameInvite,
+    gameSession,
+    setActiveChat
+  ]);
+
+  useEffect(() => () => {
+    if (exitToastTimerRef.current) {
+      window.clearTimeout(exitToastTimerRef.current);
+      exitToastTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     if (activeChat?.type !== 'private') return;
@@ -2679,6 +2806,26 @@ function App() {
 
   return (
     <div className="app-layout" onClick={() => setActiveMenuMsgId(null)}>
+      {exitToast && (
+        <div style={{
+          position: 'fixed',
+          bottom: '28px',
+          left: '50%',
+          transform: 'translateX(-50%)',
+          background: 'rgba(30, 30, 36, 0.95)',
+          color: '#fff',
+          padding: '10px 20px',
+          borderRadius: '24px',
+          fontSize: '13px',
+          fontWeight: '500',
+          border: '1px solid rgba(255,255,255,0.12)',
+          boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+          zIndex: 999999,
+          whiteSpace: 'nowrap'
+        }}>
+          Press back again to exit
+        </div>
+      )}
       {pushNotificationAlert && (
         <div style={{
           position: 'fixed',
