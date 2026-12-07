@@ -1806,7 +1806,7 @@ app.post('/api/ai-chat', async (req, res) => {
         const openAIApiKey = process.env.OPENAI_API_KEY?.trim();
         const openRouterApiKey = process.env.OPENROUTER_API_KEY?.trim();
         const aiProvider = process.env.AI_PROVIDER?.trim().toLowerCase();
-        const geminiModel = process.env.GEMINI_MODEL?.trim() || 'gemini-3.8-flash';
+        const geminiModel = process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash';
 
         if (geminiKey && aiProvider !== 'openrouter') {
             const geminiResponse = await fetch(
@@ -1815,10 +1815,13 @@ app.post('/api/ai-chat', async (req, res) => {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
+                        systemInstruction: {
+                            parts: [{ text: AI_SYSTEM_PROMPT }]
+                        },
                         contents: [{
                             role: 'user',
                             parts: [{
-                                text: `${AI_SYSTEM_PROMPT}\nUser name: ${userName}\nUser says: ${message}`
+                                text: `User name: ${userName}\nUser says: ${message}`
                             }]
                         }]
                     })
@@ -1827,6 +1830,7 @@ app.post('/api/ai-chat', async (req, res) => {
 
             const geminiData = await geminiResponse.json().catch(() => ({}));
             if (!geminiResponse.ok) {
+                console.error('Gemini API Detailed Error:', JSON.stringify(geminiData));
                 throw new Error(geminiData?.error?.message || 'Gemini API error');
             }
 
@@ -1892,15 +1896,12 @@ app.post('/api/ai-chat', async (req, res) => {
             reply: buildLocalAiReply(message, userName)
         });
     } catch (error) {
-        console.error('AI Chat Error:', error.message);
-        const isQuotaError = /quota|rate limit|resource exhausted|429/i.test(error.message);
-        const isAuthenticationError = /missing authentication header|no auth credentials|unauthorized|invalid api key/i.test(error.message);
-        return res.json({
-            reply: isQuotaError
-                ? 'Gemini ka free quota abhi complete ho gaya hai. Thodi der baad try karein, ya Gemini billing/another API key enable karein. Tab tak main basic chat mode me hoon: ' + buildLocalAiReply(message, userName)
-                : isAuthenticationError
-                    ? 'AI provider ki API key missing ya invalid hai. Backend host ke environment variables me nayi valid OpenRouter key set karke service restart karein. Tab tak basic chat mode: ' + buildLocalAiReply(message, userName)
-                    : buildLocalAiReply(message, userName),
+        const errorMessage = error instanceof Error ? error.message : 'AI provider error';
+        console.error('AI Chat Error:', errorMessage);
+        const isQuotaError = /quota|rate limit|resource exhausted|429/i.test(errorMessage);
+        const isAuthenticationError = /missing authentication header|no auth credentials|unauthorized|invalid api key/i.test(errorMessage);
+        return res.status(502).json({
+            error: errorMessage,
             providerUnavailable: true,
             reason: isQuotaError ? 'quota_exceeded' : isAuthenticationError ? 'authentication_failed' : 'provider_error'
         });
