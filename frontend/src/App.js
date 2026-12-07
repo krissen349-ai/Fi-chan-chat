@@ -116,11 +116,6 @@ const ChatInputBox = React.memo(({
   const handleSubmit = (event) => {
     event.preventDefault();
     if (!text.trim()) return;
-    const trimmedText = text.trim();
-    if (
-      trimmedText.toLowerCase().startsWith('@ai')
-      && !trimmedText.replace(/^@ai\b\s*/i, '').trim()
-    ) return;
     const submittedText = text;
     setText('');
     setHasText(false);
@@ -2271,44 +2266,6 @@ function App() {
 
     const isAiChatOnly = targetChat.type === 'ai';
     const chatId = isAiChatOnly ? AI_BOT_ID : targetChat.id;
-    const now = new Date();
-    const timestampRaw = Date.now() + serverClockOffsetRef.current;
-
-    const userMessage = {
-      id: `ai-user-${Date.now()}`,
-      senderId: currentUser?.uid || 'guest',
-      senderName: currentUser?.username || 'You',
-      text: cleanedPrompt,
-      timeFormatted: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      dateFormatted: now.toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' }),
-      timestampRaw,
-      pfp: currentUser?.pfp || 'https://api.dicebear.com/7.x/adventurer/svg?seed=user',
-      reactions: {}
-    };
-
-    setMessages(prev => ({
-      ...prev,
-      [chatId]: [...(prev[chatId] || []), userMessage]
-    }));
-
-    if (!isAiChatOnly) {
-      const isGlobal = targetChat.id === 'global-group' || targetChat.id === 'global' || targetChat.name === 'Global Group';
-      socket.emit('send_message', {
-        chatId: targetChat.id,
-        senderId: currentUser?.uid || 'guest',
-        senderName: currentUser?.username || 'You',
-        pfp: currentUser?.pfp || null,
-        text: cleanedPrompt,
-        timeFormatted: userMessage.timeFormatted,
-        dateFormatted: userMessage.dateFormatted,
-        timestampRaw: userMessage.timestampRaw,
-        id: userMessage.id,
-        replyTo: null
-      });
-      if (!isGlobal && targetChat.type === 'private') {
-        await addDoc(collection(db, 'private_chats', targetChat.id, 'messages'), { ...userMessage, seenBy: [currentUser?.uid || 'guest'] }).catch(err => console.error('AI private message save failed:', err));
-      }
-    }
 
     setIsAiThinking(true);
 
@@ -2391,12 +2348,77 @@ function App() {
   const sendMessageText = async (messageText) => {
     if (!messageText.trim() || !activeChat) return;
 
-    const mentionText = messageText.trim();
-    if (mentionText.toLowerCase().startsWith('@ai')) {
-      const prompt = mentionText.replace(/^@ai\b\s*/i, '').trim();
-      if (!prompt) return;
+    const trimmedMessage = messageText.trim();
+    if (/(^|\s)@ai(\b|$)/i.test(trimmedMessage)) {
+      const currentReply = replyToMsg;
+      const targetChat = activeChat;
+      const cleanPrompt = trimmedMessage.replace(/(^|\s)@ai\b\s*/gi, ' ').trim();
+      const replyContextText = currentReply
+        ? `[User is replying to ${currentReply.senderName}'s message: "${currentReply.text || 'Attachment'}"]\n`
+        : '';
+      const finalPromptForAi = `${replyContextText}User's reply: ${cleanPrompt || 'Hello!'}`;
+      const currentUserId = getMyId();
+      const now = new Date();
+      const timestampRaw = Date.now() + serverClockOffsetRef.current;
+      const userMessage = {
+        id: `msg-${Date.now()}`,
+        senderId: currentUserId,
+        senderName: currentUser?.username || 'User',
+        text: messageText,
+        timeFormatted: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        dateFormatted: now.toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' }),
+        timestampRaw,
+        seenBy: [currentUserId],
+        pfp: currentUser?.pfp || null,
+        replyTo: currentReply
+          ? {
+              id: currentReply.id,
+              senderName: currentReply.senderName,
+              text: currentReply.text || '📷 Attachment'
+            }
+          : null,
+        reactions: {}
+      };
+
       updateComposerDraft('');
-      await sendAiReply(prompt, activeChat);
+      setReplyToMsg(null);
+      setShowEmojiPicker(false);
+
+      const isAiChatOnly = targetChat.type === 'ai';
+      const chatId = isAiChatOnly ? AI_BOT_ID : targetChat.id;
+      setMessages(previous => ({
+        ...previous,
+        [chatId]: [...(previous[chatId] || []), userMessage]
+      }));
+
+      if (!isAiChatOnly) {
+        socket.emit('send_message', {
+          chatId: targetChat.id,
+          senderId: currentUserId,
+          senderName: currentUser?.username || 'User',
+          pfp: currentUser?.pfp || null,
+          text: messageText,
+          timeFormatted: userMessage.timeFormatted,
+          dateFormatted: userMessage.dateFormatted,
+          timestampRaw: userMessage.timestampRaw,
+          id: userMessage.id,
+          replyTo: userMessage.replyTo
+        });
+
+        if (targetChat.type === 'private') {
+          stopPrivateTyping(targetChat.id);
+          addDoc(collection(db, 'private_chats', targetChat.id, 'messages'), userMessage)
+            .catch(error => console.error('AI prompt save failed:', error));
+        } else {
+          socket.emit('typing', {
+            chatId: targetChat.id,
+            username: currentUser?.username || 'User',
+            isTyping: false
+          });
+        }
+      }
+
+      await sendAiReply(finalPromptForAi, targetChat);
       return;
     }
 
