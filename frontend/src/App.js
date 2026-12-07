@@ -838,16 +838,16 @@ function App() {
   const AI_BOT_ID = 'ai-bot';
   const AI_BOT = {
     id: AI_BOT_ID,
-    name: 'AI Assistant',
+    name: 'Fi-chan AI',
     type: 'ai',
-    pfp: 'https://api.dicebear.com/7.x/bottts/svg?seed=Fi-chan-AI'
+    pfp: '/Gemini_Generated_Image_lar8pglar8pglar8.jpg'
   };
 
   const [messages, setMessages] = useState({
     [AI_BOT_ID]: [{
       id: 'ai-welcome',
       senderId: AI_BOT_ID,
-      senderName: 'AI Assistant',
+      senderName: AI_BOT.name,
       text: 'Hi! I am your AI assistant. Ask me anything about the app, ideas, plans, or just chat casually.',
       timeFormatted: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       dateFormatted: new Date().toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' }),
@@ -2290,7 +2290,7 @@ function App() {
       const aiMessage = {
         id: `ai-bot-${Date.now()}`,
         senderId: AI_BOT_ID,
-        senderName: 'AI Assistant',
+        senderName: AI_BOT.name,
         text: replyText,
         timeFormatted: replyTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         dateFormatted: replyTime.toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' }),
@@ -2309,7 +2309,7 @@ function App() {
         socket.emit('send_message', {
           chatId: targetChat.id,
           senderId: AI_BOT_ID,
-          senderName: 'AI Assistant',
+          senderName: AI_BOT.name,
           pfp: AI_BOT.pfp,
           text: replyText,
           timeFormatted: aiMessage.timeFormatted,
@@ -2327,7 +2327,7 @@ function App() {
       const errorMessage = {
         id: `ai-error-${Date.now()}`,
         senderId: AI_BOT_ID,
-        senderName: 'AI Assistant',
+        senderName: AI_BOT.name,
         text: `I hit a problem: ${error.message}. Please add OPENAI_API_KEY or GEMINI_API_KEY in the backend env and try again.`,
         timeFormatted: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         dateFormatted: new Date().toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' }),
@@ -2349,12 +2349,23 @@ function App() {
     if (!messageText.trim() || !activeChat) return;
 
     const trimmedMessage = messageText.trim();
-    if (/(^|\s)@ai(\b|$)/i.test(trimmedMessage)) {
+    const isMentioningAi = /(^|\s)@ai(\b|$)/i.test(trimmedMessage);
+    const isReplyingToAi = Boolean(
+      replyToMsg && (
+        replyToMsg.isAi
+        || replyToMsg.senderId === AI_BOT_ID
+        || replyToMsg.senderId === 'fi-chan-ai'
+        || /ai\s*assistant|fi-chan\s*ai/i.test(replyToMsg.senderName || '')
+      )
+    );
+
+    if (isMentioningAi || isReplyingToAi) {
       const currentReply = replyToMsg;
       const targetChat = activeChat;
       const cleanPrompt = trimmedMessage.replace(/(^|\s)@ai\b\s*/gi, ' ').trim();
+      const replySenderName = isReplyingToAi ? AI_BOT.name : currentReply?.senderName;
       const replyContextText = currentReply
-        ? `[User is replying to ${currentReply.senderName}'s message: "${currentReply.text || 'Attachment'}"]\n`
+        ? `[User is replying to ${replySenderName}'s message: "${currentReply.text || 'Attachment'}"]\n`
         : '';
       const finalPromptForAi = `${replyContextText}User's reply: ${cleanPrompt || 'Hello!'}`;
       const currentUserId = getMyId();
@@ -2373,7 +2384,7 @@ function App() {
         replyTo: currentReply
           ? {
               id: currentReply.id,
-              senderName: currentReply.senderName,
+              senderName: replySenderName,
               text: currentReply.text || '📷 Attachment'
             }
           : null,
@@ -3519,7 +3530,11 @@ function App() {
               {((messages[activeChat.id] || []).map((msg, index) => {
                 const myId = getMyId();
                 const isMe = msg.senderId === myId;
-                const senderProfile = !isMe && msg.senderId !== AI_BOT_ID
+                const isAiMessage = msg.senderId === AI_BOT_ID
+                  || msg.senderId === 'fi-chan-ai'
+                  || msg.isAi
+                  || /ai\s*assistant|fi-chan\s*ai/i.test(msg.senderName || '');
+                const senderProfile = !isMe && !isAiMessage
                   ? allRegisteredUsers.find(user => user.uid === msg.senderId)
                     || usersList.find(user => user.uid === msg.senderId)
                   : null;
@@ -3544,7 +3559,9 @@ function App() {
                     <div style={{ display: 'flex', alignItems: 'flex-end', width: '100%', justifyContent: isMe ? 'flex-end' : 'flex-start' }}>
                       {!isMe && (
                         <UploadedMedia
-                          mediaUrl={senderProfile?.pfp || msg.pfp || `https://api.dicebear.com/7.x/adventurer/svg?seed=${msg.senderId}`}
+                          mediaUrl={isAiMessage
+                            ? AI_BOT.pfp
+                            : senderProfile?.pfp || msg.pfp || `https://api.dicebear.com/7.x/adventurer/svg?seed=${msg.senderId}`}
                           alt="user-pfp" 
                           className="message-avatar" 
                           onError={(e) => { e.target.src = 'https://api.dicebear.com/7.x/adventurer/svg?seed=fallback'; }} 
@@ -3553,7 +3570,9 @@ function App() {
                       <div className="msg-content-wrapper" style={{ position: 'relative' }}>
                         {msg.replyTo && (
                           <div className="reply-preview-in-bubble">
-                            <span className="reply-owner">Reply to {msg.replyTo.senderName}</span>
+                            <span className="reply-owner">
+                              Reply to {/ai\s*assistant|fi-chan\s*ai/i.test(msg.replyTo.senderName || '') ? AI_BOT.name : msg.replyTo.senderName}
+                            </span>
                             <p className="reply-body-text">{msg.replyTo.text}</p>
                           </div>
                         )}
@@ -3606,7 +3625,13 @@ function App() {
                               ))}
                             </div>
                             <div className="menu-actions-list">
-                              <button onClick={() => { setReplyToMsg(msg); setEditMsg(null); setActiveMenuMsgId(null); }}>↩️ Reply</button>
+                              <button onClick={() => {
+                                setReplyToMsg(isAiMessage
+                                  ? { ...msg, senderName: AI_BOT.name, pfp: AI_BOT.pfp, isAi: true }
+                                  : msg);
+                                setEditMsg(null);
+                                setActiveMenuMsgId(null);
+                              }}>↩️ Reply</button>
                               {msg.text && <button onClick={() => executeCopy(msg.text)}>📋 Copy</button>}
                               {isMe && msg.text && <button onClick={() => { setEditMsg(msg); setReplyToMsg(null); updateComposerDraft(msg.text); setActiveMenuMsgId(null); }}>✏️ Edit Message</button>}
                               {isMe && <button className="delete-menu-btn" onClick={() => handleDelete(msg.id)}>🗑️ Delete</button>}
