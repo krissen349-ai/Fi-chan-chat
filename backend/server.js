@@ -1810,10 +1810,13 @@ app.post('/api/ai-chat', async (req, res) => {
 
         if (geminiKey && aiProvider !== 'openrouter') {
             const geminiResponse = await fetch(
-                `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${geminiKey}`,
+                `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent`,
                 {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'x-goog-api-key': geminiKey
+                    },
                     body: JSON.stringify({
                         systemInstruction: {
                             parts: [{ text: AI_SYSTEM_PROMPT }]
