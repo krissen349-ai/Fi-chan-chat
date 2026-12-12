@@ -1,25 +1,30 @@
 const RED_LIGHT_GREEN_LIGHT = 'red-light-green-light';
 const GLASS_BRIDGE = 'glass-bridge';
 const GLASS_BRIDGE_ROWS = 16;
-const GLASS_BRIDGE_ROW_SPACING = 2.2;
+const GLASS_BRIDGE_ROW_SPACING = 3.1;
 const RED_LIGHT_MATCH_MS = 120000;
 const GLASS_BRIDGE_MATCH_MS = 180000;
+const GLASS_BRIDGE_JUMP_MS = 420;
+const GLASS_BRIDGE_FALL_MS = 1550;
+const GLASS_BRIDGE_BURN_RESPAWN_MS = 700;
 
 const randomBetween = (min, max, random) => min + Math.floor(random() * (max - min + 1));
 
 const createPlayerState = (index) => ({
   x: index === 0 ? -0.75 : 0.75,
   y: 0,
-  z: 0,
-  velocityY: 0,
+  z: 2.2,
   progress: 0,
-  stamina: 100,
-  input: { x: 0, z: 0, sprint: false },
-  eliminated: false,
+  falls: 0,
   finished: false,
+  jumping: false,
+  jumpEndsAt: 0,
+  jumpId: 0,
+  lastJump: null,
   falling: false,
+  respawnAt: null,
   disconnectedUntil: null,
-  jumpReadyAt: 0
+  playerIndex: index
 });
 
 const settleResult = (state) => {
@@ -56,7 +61,7 @@ const createGlassBridgeState = (players, now = Date.now(), random = Math.random)
   gameId: GLASS_BRIDGE,
   rowCount: GLASS_BRIDGE_ROWS,
   rowSpacing: GLASS_BRIDGE_ROW_SPACING,
-  finishZ: 1.6 + GLASS_BRIDGE_ROWS * GLASS_BRIDGE_ROW_SPACING,
+  finishZ: -(GLASS_BRIDGE_ROWS * GLASS_BRIDGE_ROW_SPACING) - GLASS_BRIDGE_ROW_SPACING - 3.4 + 1.4,
   safeSides: Array.from({ length: GLASS_BRIDGE_ROWS }, () => (random() < 0.5 ? 0 : 1)),
   revealedPanels: Array(GLASS_BRIDGE_ROWS).fill(null),
   endsAt: now + GLASS_BRIDGE_MATCH_MS,
@@ -156,103 +161,121 @@ const advanceRedLightState = (state, now = Date.now(), random = Math.random) => 
 };
 
 const setGlassBridgeInput = (state, playerIndex, action, now = Date.now()) => {
+  if (state.status !== 'playing') return false;
+  advanceGlassBridgeState(state, now);
   const player = state.players[playerIndex];
-  if (state.status !== 'playing' || !player || player.eliminated || player.finished || player.falling) return false;
-
-  if (action.type === 'move') {
-    const x = Math.max(-1, Math.min(1, Number(action.x) || 0));
-    const z = Math.max(-1, Math.min(1, Number(action.z) || 0));
-    player.input = { x, z, sprint: Boolean(action.sprint) };
+  if (
+    action.type === 'fall'
+    && state.status === 'playing'
+    && player
+    && !player.finished
+    && !player.falling
+  ) {
+    player.falls += 1;
+    player.falling = true;
+    player.jumping = false;
+    player.jumpEndsAt = 0;
+    player.respawnAt = now + GLASS_BRIDGE_BURN_RESPAWN_MS;
+    player.lastFall = { startedAt: now, reason: 'burn' };
     return true;
   }
 
-  if (action.type === 'jump' && player.y <= 0.02 && now >= player.jumpReadyAt) {
-    player.velocityY = 5.2;
-    player.jumpReadyAt = now + 650;
-    return true;
+  if (action.type !== 'jump-panel') return false;
+
+  const side = action.side;
+  if (
+    state.status !== 'playing'
+    || !player
+    || player.finished
+    || player.falling
+    || player.jumping
+    || !Number.isInteger(side)
+    || (side !== 0 && side !== 1)
+  ) return false;
+
+  const row = player.progress;
+  const from = { x: player.x, y: player.y, z: player.z };
+  const to = row >= state.rowCount
+    ? { x: 0, y: 0, z: state.finishZ + 1.8 }
+    : { x: side === 0 ? -1.32 : 1.32, y: 0, z: -(row + 1) * GLASS_BRIDGE_ROW_SPACING };
+  const safe = row >= state.rowCount || state.safeSides[row] === side;
+
+  if (row < state.rowCount) {
+    const reveal = state.revealedPanels[row] || { safeSide: state.safeSides[row], brokenSides: [] };
+    if (!safe && !reveal.brokenSides.includes(side)) reveal.brokenSides.push(side);
+    state.revealedPanels[row] = reveal;
   }
-  return false;
+
+  player.jumpId += 1;
+  player.lastJump = { id: player.jumpId, row, side, safe, startedAt: now, from, to };
+  player.lastFall = null;
+  player.x = to.x;
+  player.y = to.y;
+  player.z = to.z;
+  player.jumping = true;
+  player.jumpEndsAt = now + GLASS_BRIDGE_JUMP_MS;
+
+  if (!safe) {
+    player.respawnAt = null;
+    player.lastFall = null;
+  } else if (row >= state.rowCount) {
+    player.finished = true;
+  } else {
+    player.progress += 1;
+  }
+
+  return true;
 };
 
 const advanceGlassBridgeState = (state, now = Date.now()) => {
   if (state.status !== 'playing') return false;
-  const elapsed = Math.min(0.1, Math.max(0, (now - state.lastTickAt) / 1000));
   state.lastTickAt = now;
   let changed = false;
 
   if (now >= state.endsAt) {
-    state.players.forEach((player) => {
-      if (!player.finished) player.eliminated = true;
-    });
-    settleResult(state);
+    const finishers = state.players.map((player, index) => player.finished ? index : -1).filter(index => index >= 0);
+    state.status = 'finished';
+    state.winner = finishers.length === 2 ? 'BOTH' : finishers.length === 1 ? finishers[0] : 'GAME_OVER';
     return true;
   }
 
-  state.players.forEach((player) => {
+  state.players.forEach((player, index) => {
     if (player.disconnectedUntil && now >= player.disconnectedUntil) {
-      player.eliminated = true;
-      player.falling = true;
-      player.disconnectedUntil = null;
-      changed = true;
-    }
-    if (player.eliminated || player.finished) {
-      if (player.falling && player.y > -20) {
-        player.velocityY -= 9.8 * elapsed;
-        player.y += player.velocityY * elapsed;
-        changed = true;
-      }
+      state.status = 'finished';
+      state.winner = state.players[1 - index].finished ? 1 - index : 'GAME_OVER';
       return;
     }
+    if (player.disconnectedUntil) return;
 
-    const oldX = player.x;
-    const oldZ = player.z;
-    const oldY = player.y;
-    const sprinting = player.input.sprint && player.stamina > 0;
-    player.stamina = Math.max(0, Math.min(100, player.stamina + (sprinting ? -30 : 18) * elapsed));
-    const speed = sprinting ? 4.8 : 3.2;
-    player.x = Math.max(-2.45, Math.min(2.45, player.x + player.input.x * speed * elapsed));
-    player.z = Math.max(0, Math.min(state.finishZ, player.z + player.input.z * speed * elapsed));
-
-    if (player.y > 0 || player.velocityY > 0) {
-      player.velocityY -= 9.8 * elapsed;
-      player.y = Math.max(0, player.y + player.velocityY * elapsed);
-      if (player.y === 0) player.velocityY = 0;
-    }
-
-    if (Math.abs(player.x) > 2.35) {
-      player.eliminated = true;
-      player.falling = true;
-      player.velocityY = -1;
-    } else {
-      while (player.progress < state.rowCount) {
-        const row = player.progress;
-        const crossingZ = 1.6 + row * state.rowSpacing;
-        if (oldZ >= crossingZ || player.z < crossingZ) break;
-
-        const side = player.x < 0 ? 0 : 1;
-        const safe = state.safeSides[row] === side;
-        const reveal = state.revealedPanels[row] || { safeSide: state.safeSides[row], brokenSides: [] };
-        if (!safe && !reveal.brokenSides.includes(side)) reveal.brokenSides.push(side);
-        state.revealedPanels[row] = reveal;
-        if (!safe) {
-          player.eliminated = true;
-          player.falling = true;
-          player.velocityY = -1;
-          break;
-        }
-        player.progress += 1;
+    if (player.jumping && now >= player.jumpEndsAt) {
+      player.jumping = false;
+      if (player.lastJump && !player.lastJump.safe && !player.falling) {
+        player.falls += 1;
+        player.falling = true;
+        player.respawnAt = now + GLASS_BRIDGE_FALL_MS;
+        player.lastFall = { startedAt: now, reason: 'glass' };
       }
+      changed = true;
     }
 
-    if (!player.eliminated && player.progress === state.rowCount && player.z >= state.finishZ) {
-      player.finished = true;
-      player.input = { x: 0, z: 0, sprint: false };
+    if (player.falling && player.respawnAt && now >= player.respawnAt) {
+      player.x = player.playerIndex === 0 ? -0.75 : 0.75;
+      player.y = 0;
+      player.z = 2.2;
+      player.progress = 0;
+      player.falling = false;
+      player.respawnAt = null;
+      player.jumping = false;
+      player.jumpEndsAt = 0;
+      changed = true;
+      return;
     }
-    changed ||= player.x !== oldX || player.z !== oldZ || player.y !== oldY || player.eliminated || player.finished;
+    if (player.finished) return;
   });
 
-  if (state.players.every(player => player.finished || player.eliminated)) {
-    settleResult(state);
+  if (state.players.every(player => player.finished && !player.jumping)) {
+    state.status = 'finished';
+    state.winner = 'BOTH';
     changed = true;
   }
   return changed;
@@ -267,7 +290,7 @@ const getPublicSurvivalState = (state) => {
   const { lastTickAt, lastBroadcastAt, safeSides, players, ...publicState } = state;
   return {
     ...publicState,
-    players: players.map(({ input, jumpReadyAt, ...player }) => ({ ...player }))
+    players: players.map(({ jumpEndsAt, playerIndex, ...player }) => ({ ...player }))
   };
 };
 

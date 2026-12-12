@@ -1613,7 +1613,6 @@ io.on('connection', (socket) => {
                     broadcastGameState(game);
                 } else if (game.gameId === GLASS_BRIDGE) {
                     const player = game.state.players[playerIndex];
-                    player.input = { x: 0, z: 0, sprint: false };
                     player.disconnectedUntil = Date.now() + 30000;
                     broadcastGameState(game);
                 }

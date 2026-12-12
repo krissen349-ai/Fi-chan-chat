@@ -1,0 +1,2893 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <script>
+        if (new URLSearchParams(window.location.search).get('fichan') === '1') {
+            document.documentElement.classList.add('fichan-embedded');
+        }
+    </script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Glass Bridge — High-Altitude Survival</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Oswald:wght@600;700&display=swap" rel="stylesheet">
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-touch-callout: none;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #38bdf8;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            touch-action: none;
+        }
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .font-display {
+            font-family: 'Oswald', sans-serif;
+            letter-spacing: 0.04em;
+        }
+        /* Clean daylight frosted glass HUD */
+        .hud-card {
+            background: rgba(15, 23, 42, 0.72);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            box-shadow: 0 10px 28px rgba(15, 23, 42, 0.28);
+        }
+        .action-pad {
+            background: rgba(15, 23, 42, 0.76);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1.5px solid rgba(255, 255, 255, 0.25);
+            box-shadow: 0 12px 28px rgba(15, 23, 42, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+            transition: transform 0.07s cubic-bezier(0.2, 0.9, 0.3, 1.3), background-color 0.12s, border-color 0.12s;
+            touch-action: manipulation;
+        }
+        .action-pad:active, .action-pad.active-key {
+            transform: scale(0.94) translateY(2px);
+            background: rgba(13, 148, 136, 0.92);
+            border-color: rgba(255, 255, 255, 0.85);
+        }
+        .action-pad:disabled {
+            opacity: 0.4;
+            pointer-events: none;
+        }
+        /* Floating 3D Player Nameplate */
+        .player-tag {
+            position: absolute;
+            transform: translate(-50%, -100%);
+            pointer-events: none;
+            white-space: nowrap;
+            transition: opacity 0.15s ease;
+        }
+        html.fichan-embedded,
+        html.fichan-embedded body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+        }
+        html.fichan-embedded header,
+        html.fichan-embedded #status-toast,
+        html.fichan-embedded #start-overlay,
+        html.fichan-embedded #victory-overlay {
+            display: none !important;
+        }
+        html.fichan-embedded #canvas-container {
+            position: absolute;
+        }
+    </style>
+</head>
+<body class="text-slate-100 antialiased">
+
+    <!-- 3D Viewport -->
+    <div id="canvas-container"></div>
+
+    <!-- Floating 3D Player Labels Layer -->
+    <div id="player-labels-layer" class="fixed inset-0 z-10 pointer-events-none overflow-hidden"></div>
+
+    <!-- Top Minimal Daylight HUD -->
+    <header class="fixed top-0 left-0 right-0 z-20 p-3 sm:p-4 pointer-events-none flex flex-wrap items-center justify-between gap-2">
+        <!-- Player Status & Progress -->
+        <div class="hud-card rounded-2xl px-3.5 py-2 sm:px-5 sm:py-2.5 flex items-center gap-3 sm:gap-5 pointer-events-auto">
+            <div class="flex items-center gap-2.5">
+                <div id="hud-player-num" class="w-9 h-9 rounded-xl bg-teal-700 border border-teal-300/40 flex items-center justify-center font-display font-bold text-white text-sm shadow-inner">
+                    456
+                </div>
+                <div>
+                    <div class="text-[10px] sm:text-xs uppercase tracking-wider text-slate-300 font-semibold">Bridge Progress</div>
+                    <div class="font-display font-bold text-base sm:text-lg text-white leading-tight">
+                        ROW <span id="hud-step" class="text-amber-400">0</span> <span class="text-slate-400">/</span> <span id="hud-total">14</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="h-7 w-px bg-white/15"></div>
+
+            <div>
+                <div class="text-[10px] sm:text-xs uppercase tracking-wider text-slate-300 font-semibold">Elapsed</div>
+                <div id="hud-timer" class="font-display font-bold text-base sm:text-lg text-sky-300 tabular-nums leading-tight">00:00.0</div>
+            </div>
+
+            <div class="h-7 w-px bg-white/15 hidden sm:block"></div>
+
+            <div class="hidden sm:block">
+                <div class="text-[10px] sm:text-xs uppercase tracking-wider text-slate-300 font-semibold">Falls</div>
+                <div id="hud-falls" class="font-display font-bold text-base sm:text-lg text-rose-400 tabular-nums leading-tight">0</div>
+            </div>
+
+            <div class="h-7 w-px bg-white/15"></div>
+
+            <div>
+                <div class="text-[10px] sm:text-xs uppercase tracking-wider text-slate-300 font-semibold">Room</div>
+                <div id="hud-room-badge" class="font-display font-bold text-sm sm:text-base text-emerald-300 leading-tight">SOLO</div>
+            </div>
+        </div>
+
+        <!-- Right Controls -->
+        <div class="hud-card rounded-2xl p-1.5 sm:p-2 flex items-center gap-1.5 pointer-events-auto">
+            <select id="difficulty-select" aria-label="Bridge Length" class="bg-slate-800/90 text-white text-xs sm:text-sm font-semibold rounded-xl px-2.5 py-2 border border-white/15 focus:outline-none focus:border-amber-400 cursor-pointer">
+                <option value="10">10 Panels</option>
+                <option value="14" selected>14 Panels</option>
+                <option value="18">18 Panels</option>
+            </select>
+
+            <button id="btn-multiplayer-modal" title="Multiplayer Room (Max 5 Players)" class="px-2.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-600 border border-teal-300/30 text-xs font-semibold text-white transition active:scale-95 flex items-center gap-1.5 cursor-pointer">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+                </svg>
+                <span id="hud-player-count">1/5</span>
+            </button>
+
+            <button id="btn-camera" title="Cycle Camera View" class="p-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-white/15 text-white transition active:scale-95 cursor-pointer">
+                <svg class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                </svg>
+            </button>
+
+            <button id="btn-sound" title="Toggle Audio" class="p-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-white/15 text-white transition active:scale-95 cursor-pointer">
+                <svg id="icon-sound-on" class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+                </svg>
+                <svg id="icon-sound-off" class="w-4 h-4 sm:w-5 sm:h-5 hidden text-rose-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15zM17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" />
+                </svg>
+            </button>
+
+            <button id="btn-new-map" title="Reset Bridge" class="p-2 rounded-xl bg-amber-600 hover:bg-amber-500 border border-amber-300/40 text-white transition active:scale-95 cursor-pointer">
+                <svg class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+            </button>
+        </div>
+    </header>
+
+    <!-- Status Notification Banner -->
+    <div id="status-toast" class="fixed top-20 sm:top-24 left-1/2 -translate-x-1/2 z-20 pointer-events-none transition-all duration-300 opacity-0 -translate-y-2">
+        <div class="hud-card px-5 py-2 rounded-full border border-white/25 text-center">
+            <span id="status-toast-text" class="font-display font-semibold text-xs sm:text-sm tracking-wider uppercase text-white"></span>
+        </div>
+    </div>
+
+    <!-- Start / Lobby Briefing Overlay -->
+    <div id="start-overlay" class="fixed inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/55 backdrop-blur-sm transition-opacity duration-300">
+        <div class="hud-card max-w-md w-full rounded-3xl p-6 sm:p-7 text-center border border-white/20">
+            <div class="inline-flex items-center gap-2.5 px-3.5 py-1 rounded-full bg-teal-600/30 border border-teal-400/40 text-teal-200 text-xs font-semibold tracking-wider uppercase mb-3">
+                <span>○ △ □</span>
+                <span>Sky Bridge • Up to 5 Players</span>
+            </div>
+            <h1 class="font-display font-bold text-3xl sm:text-4xl text-white tracking-wide mb-2">
+                GLASS STEPPING STONES
+            </h1>
+            <p class="text-slate-200 text-xs sm:text-sm leading-relaxed mb-4">
+                Cross the suspension bridge beneath 7-color sky rainbows and soaring dragons. Choose <span class="text-sky-300 font-semibold">tempered glass</span> over <span class="text-rose-300 font-semibold">fragile glass</span>—falling sends you back to the start.
+            </p>
+
+            <!-- Player Name & Multiplayer Room Setup -->
+            <div class="bg-slate-900/80 p-3.5 rounded-2xl border border-white/10 mb-4 text-left space-y-2.5">
+                <div>
+                    <label for="input-player-name" class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Contestant Name</label>
+                    <input id="input-player-name" type="text" maxlength="14" placeholder="Player 456" class="w-full bg-slate-800 text-white text-sm font-semibold rounded-xl px-3 py-2 border border-white/15 focus:outline-none focus:border-amber-400" />
+                </div>
+
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label for="input-room-code" class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Room Code (Max 5)</label>
+                        <input id="input-room-code" type="text" maxlength="6" placeholder="e.g. SKY01" class="w-full uppercase bg-slate-800 text-amber-300 font-display font-bold text-sm rounded-xl px-3 py-2 border border-white/15 focus:outline-none focus:border-amber-400" />
+                    </div>
+                    <div class="flex items-end">
+                        <button id="btn-join-room" type="button" class="w-full py-2 px-3 rounded-xl font-display font-bold text-sm tracking-wider text-white bg-amber-600 hover:bg-amber-500 border border-amber-300/40 transition active:scale-95 cursor-pointer">
+                            JOIN / CREATE ROOM
+                        </button>
+                    </div>
+                </div>
+                <div id="lobby-status-msg" class="text-[11px] text-emerald-300 font-medium">
+                    Play solo with AI contestants or enter a Room Code for up to 5 players together.
+                </div>
+            </div>
+
+            <div class="text-xs text-slate-200 bg-slate-900/65 px-3.5 py-2.5 rounded-xl border border-white/10 mb-5 flex items-center justify-between">
+                <span class="font-bold text-amber-400">ARROW CONTROLS:</span>
+                <span><strong class="text-white">◀</strong> Jump Left • <strong class="text-white">▶</strong> Jump Right</span>
+            </div>
+
+            <button id="btn-start-game" class="w-full py-3.5 rounded-2xl font-display font-bold text-lg tracking-wider text-white bg-teal-600 hover:bg-teal-500 border border-teal-300/40 shadow-lg transition transform active:scale-95 cursor-pointer">
+                PLAY NOW
+            </button>
+        </div>
+    </div>
+
+    <!-- Victory Overlay -->
+    <div id="victory-overlay" class="fixed inset-0 z-30 hidden items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
+        <div class="hud-card max-w-md w-full rounded-3xl p-6 sm:p-8 text-center border border-amber-300/40">
+            <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-teal-600 border border-teal-300/50 flex items-center justify-center shadow-lg">
+                <svg class="w-9 h-9 text-white" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+            </div>
+            <h2 class="font-display font-bold text-3xl text-white tracking-wide mb-1">STAGE CLEARED</h2>
+            <p id="win-subtitle" class="text-slate-300 text-sm mb-6">Contestant safely crossed the glass bridge.</p>
+
+            <div class="grid grid-cols-2 gap-3 mb-6">
+                <div class="bg-slate-900/80 rounded-2xl p-3 border border-white/10">
+                    <div class="text-xs text-slate-400 uppercase">Clear Time</div>
+                    <div id="win-time" class="font-display font-bold text-xl text-sky-300 mt-0.5">00:00.0</div>
+                </div>
+                <div class="bg-slate-900/80 rounded-2xl p-3 border border-white/10">
+                    <div class="text-xs text-slate-400 uppercase">Total Falls</div>
+                    <div id="win-falls" class="font-display font-bold text-xl text-rose-400 mt-0.5">0</div>
+                </div>
+            </div>
+
+            <button id="btn-play-again" class="w-full py-3.5 sm:py-4 rounded-2xl font-display font-bold text-lg tracking-wider text-white bg-amber-600 hover:bg-amber-500 border border-amber-300/40 shadow-lg transition transform active:scale-95 cursor-pointer">
+                PLAY NEW BRIDGE
+            </button>
+        </div>
+    </div>
+
+    <!-- Arrow-Only Precision Controls Footer (No Joystick) -->
+    <footer id="controls-bar" class="fixed bottom-0 left-0 right-0 z-20 p-3 sm:p-5 pointer-events-none flex items-end justify-center">
+        <div id="step-buttons-wrapper" class="pointer-events-auto w-full max-w-md grid grid-cols-2 gap-3 sm:gap-4">
+            <button id="btn-jump-left" aria-label="Jump Left" class="action-pad rounded-2xl py-3.5 sm:py-4 px-2 flex flex-col items-center justify-center text-white cursor-pointer">
+                <svg class="w-7 h-7 sm:w-8 sm:h-8 text-amber-400" fill="none" stroke="currentColor" stroke-width="2.8" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+                </svg>
+                <span class="font-display font-bold text-sm sm:text-base mt-0.5">LEFT</span>
+            </button>
+
+            <button id="btn-jump-right" aria-label="Jump Right" class="action-pad rounded-2xl py-3.5 sm:py-4 px-2 flex flex-col items-center justify-center text-white cursor-pointer">
+                <svg class="w-7 h-7 sm:w-8 sm:h-8 text-sky-300" fill="none" stroke="currentColor" stroke-width="2.8" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+                </svg>
+                <span class="font-display font-bold text-sm sm:text-base mt-0.5">RIGHT</span>
+            </button>
+        </div>
+    </footer>
+
+    <script type="module">
+        const fichanMode = new URLSearchParams(window.location.search).get('fichan') === '1';
+        const hostedBridgeMode = fichanMode && window.parent !== window;
+        if (fichanMode) document.documentElement.classList.add('fichan-embedded');
+
+        /**
+         * ============================================================================
+         * HIGH-ALTITUDE GLASS BRIDGE — 7-COLOR RAINBOWS, SKY DRAGONS & 5P MULTIPLAYER
+         * ============================================================================
+         */
+
+        // ----------------------------------------------------------------------------
+        // 1. REALISTIC SYNTHESIZED WEB AUDIO ENGINE
+        // ----------------------------------------------------------------------------
+        class RealisticAudio {
+            constructor() {
+                this.ctx = null;
+                this.muted = false;
+                this.windStarted = false;
+            }
+
+            init() {
+                if (!this.ctx) {
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    this.ctx = new AudioCtx();
+                }
+                if (this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+                if (!this.windStarted) {
+                    this.startHighAltitudeWind();
+                    this.windStarted = true;
+                }
+            }
+
+            toggleMute() {
+                this.muted = !this.muted;
+                if (this.masterGain && this.ctx) {
+                    this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.42, this.ctx.currentTime, 0.05);
+                }
+                return this.muted;
+            }
+
+            startHighAltitudeWind() {
+                if (!this.ctx) return;
+                this.masterGain = this.ctx.createGain();
+                this.masterGain.gain.value = this.muted ? 0 : 0.42;
+                this.masterGain.connect(this.ctx.destination);
+
+                // Filtered pink-ish noise for realistic high-altitude breeze
+                const bufferSize = this.ctx.sampleRate * 4;
+                const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+                const data = buffer.getChannelData(0);
+                let b0 = 0, b1 = 0, b2 = 0;
+                for (let i = 0; i < bufferSize; i++) {
+                    const white = Math.random() * 2 - 1;
+                    b0 = 0.99765 * b0 + white * 0.0990460;
+                    b1 = 0.96300 * b1 + white * 0.2965164;
+                    b2 = 0.57000 * b2 + white * 1.0526913;
+                    data[i] = (b0 + b1 + b2 + white * 0.1848) * 0.06;
+                }
+
+                const noise = this.ctx.createBufferSource();
+                noise.buffer = buffer;
+                noise.loop = true;
+
+                const filter = this.ctx.createBiquadFilter();
+                filter.type = 'bandpass';
+                filter.frequency.value = 340;
+                filter.Q.value = 1.4;
+
+                const windGain = this.ctx.createGain();
+                windGain.gain.value = 0.22;
+
+                noise.connect(filter);
+                filter.connect(windGain);
+                windGain.connect(this.masterGain);
+                noise.start();
+            }
+
+            playJumpWhoosh() {
+                if (this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(140, now);
+                osc.frequency.exponentialRampToValueAtTime(290, now + 0.14);
+                gain.gain.setValueAtTime(0.18, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+                osc.connect(gain);
+                gain.connect(this.masterGain);
+                osc.start(now);
+                osc.stop(now + 0.17);
+            }
+
+            playTemperedLand() {
+                if (this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                // Solid tempered glass tap + shoe sole thud
+                const thud = this.ctx.createOscillator();
+                const thudGain = this.ctx.createGain();
+                thud.type = 'triangle';
+                thud.frequency.setValueAtTime(115, now);
+                thud.frequency.exponentialRampToValueAtTime(48, now + 0.11);
+                thudGain.gain.setValueAtTime(0.32, now);
+                thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+                thud.connect(thudGain);
+                thudGain.connect(this.masterGain);
+                thud.start(now);
+                thud.stop(now + 0.13);
+
+                // Clean tempered glass resonance ring
+                const ping = this.ctx.createOscillator();
+                const pingGain = this.ctx.createGain();
+                ping.type = 'sine';
+                ping.frequency.setValueAtTime(1320, now);
+                pingGain.gain.setValueAtTime(0.09, now);
+                pingGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+                ping.connect(pingGain);
+                pingGain.connect(this.masterGain);
+                ping.start(now);
+                ping.stop(now + 0.25);
+            }
+
+            playGlassShatter() {
+                if (this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+
+                // Initial stress crack
+                const crack = this.ctx.createOscillator();
+                const crackGain = this.ctx.createGain();
+                crack.type = 'sawtooth';
+                crack.frequency.setValueAtTime(920, now);
+                crack.frequency.exponentialRampToValueAtTime(180, now + 0.06);
+                crackGain.gain.setValueAtTime(0.35, now);
+                crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+                crack.connect(crackGain);
+                crackGain.connect(this.masterGain);
+                crack.start(now);
+                crack.stop(now + 0.075);
+
+                // Multi-layered shattering glass burst
+                const bufferSize = this.ctx.sampleRate * 0.75;
+                const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+                const data = buffer.getChannelData(0);
+                for (let i = 0; i < bufferSize; i++) {
+                    data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (this.ctx.sampleRate * 0.16));
+                }
+
+                const noise = this.ctx.createBufferSource();
+                noise.buffer = buffer;
+
+                const filter = this.ctx.createBiquadFilter();
+                filter.type = 'highpass';
+                filter.frequency.value = 1850;
+
+                const gain = this.ctx.createGain();
+                gain.gain.setValueAtTime(0.75, now + 0.02);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.75);
+
+                noise.connect(filter);
+                filter.connect(gain);
+                gain.connect(this.masterGain);
+                noise.start(now + 0.02);
+
+                // Falling glass shard tinkles
+                for (let i = 0; i < 9; i++) {
+                    const t = now + 0.03 + Math.random() * 0.35;
+                    const osc = this.ctx.createOscillator();
+                    const g = this.ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(2600 + Math.random() * 3600, t);
+                    g.gain.setValueAtTime(0.11, t);
+                    g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+                    osc.connect(g);
+                    g.connect(this.masterGain);
+                    osc.start(t);
+                    osc.stop(t + 0.13);
+                }
+            }
+
+            playRespawn() {
+                if (this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(261.63, now);
+                osc.frequency.setValueAtTime(329.63, now + 0.08);
+                gain.gain.setValueAtTime(0.16, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+                osc.connect(gain);
+                gain.connect(this.masterGain);
+                osc.start(now);
+                osc.stop(now + 0.26);
+            }
+
+            playVictory() {
+                if (this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                const notes = [392.00, 493.88, 587.33, 783.99];
+                notes.forEach((freq, idx) => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(freq, now + idx * 0.1);
+                    gain.gain.setValueAtTime(0.22, now + idx * 0.1);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.1 + 0.75);
+                    osc.connect(gain);
+                    gain.connect(this.masterGain);
+                    osc.start(now + idx * 0.1);
+                    osc.stop(now + idx * 0.1 + 0.78);
+                });
+            }
+
+            playDistantDragonCall() {
+                if (this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const filter = this.ctx.createBiquadFilter();
+                const gain = this.ctx.createGain();
+
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(165, now);
+                osc.frequency.exponentialRampToValueAtTime(92, now + 1.1);
+
+                filter.type = 'lowpass';
+                filter.frequency.setValueAtTime(420, now);
+                filter.frequency.exponentialRampToValueAtTime(180, now + 1.1);
+
+                gain.gain.setValueAtTime(0.001, now);
+                gain.gain.linearRampToValueAtTime(0.075, now + 0.25);
+                gain.gain.exponentialRampToValueAtTime(0.0008, now + 1.2);
+
+                osc.connect(filter);
+                filter.connect(gain);
+                gain.connect(this.masterGain);
+                osc.start(now);
+                osc.stop(now + 1.25);
+            }
+
+            playDragonFireRoar() {
+                if (this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                const sr = this.ctx.sampleRate;
+
+                // Helper to create realistic modulated brown/pink noise buffer
+                const createFireNoiseBuffer = (durationSec) => {
+                    const len = Math.floor(sr * durationSec);
+                    const buf = this.ctx.createBuffer(1, len, sr);
+                    const data = buf.getChannelData(0);
+                    let lastOut = 0;
+                    for (let i = 0; i < len; i++) {
+                        const white = Math.random() * 2 - 1;
+                        // Blend white + brownian rumble for organic turbulence
+                        lastOut = (lastOut + 0.04 * white) / 1.04;
+                        data[i] = lastOut * 2.8 + white * 0.35;
+                    }
+                    return buf;
+                };
+
+                // 1. REALISTIC VOCAL CORD GROWL (AM-modulated dual sawtooth + vocal formant filters)
+                const vocalMaster = this.ctx.createGain();
+                vocalMaster.gain.setValueAtTime(0.001, now);
+                vocalMaster.gain.linearRampToValueAtTime(0.85, now + 0.14);
+                vocalMaster.gain.setValueAtTime(0.78, now + 0.65);
+                vocalMaster.gain.exponentialRampToValueAtTime(0.001, now + 1.65);
+
+                // Glottal pulse oscillators (fundamental + detuned sub-octave)
+                const fundOsc = this.ctx.createOscillator();
+                fundOsc.type = 'sawtooth';
+                fundOsc.frequency.setValueAtTime(98, now);
+                fundOsc.frequency.linearRampToValueAtTime(142, now + 0.18); // Aggressive attack swell
+                fundOsc.frequency.exponentialRampToValueAtTime(54, now + 1.6); // Deep chest drop
+
+                const subOsc = this.ctx.createOscillator();
+                subOsc.type = 'sawtooth';
+                subOsc.frequency.setValueAtTime(49, now);
+                subOsc.frequency.linearRampToValueAtTime(71, now + 0.18);
+                subOsc.frequency.exponentialRampToValueAtTime(28, now + 1.6);
+
+                // Throat flutter / vocal cord rasp modulation (34 Hz growl rattle)
+                const flutterOsc = this.ctx.createOscillator();
+                flutterOsc.type = 'sine';
+                flutterOsc.frequency.setValueAtTime(36, now);
+                flutterOsc.frequency.linearRampToValueAtTime(24, now + 1.5);
+                const flutterDepth = this.ctx.createGain();
+                flutterDepth.gain.value = 18;
+                flutterOsc.connect(flutterDepth);
+                flutterDepth.connect(fundOsc.frequency);
+
+                // Soft waveshaper distortion for organic throat grit
+                const shaper = this.ctx.createWaveShaper();
+                const curve = new Float32Array(256);
+                for (let i = 0; i < 256; i++) {
+                    const x = (i * 2) / 256 - 1;
+                    curve[i] = Math.tanh(x * 2.4);
+                }
+                shaper.curve = curve;
+
+                // Parallel Vocal Formant Bandpass Filters (simulating huge dragon mouth cavity)
+                const formant1 = this.ctx.createBiquadFilter();
+                formant1.type = 'bandpass';
+                formant1.frequency.setValueAtTime(240, now);
+                formant1.frequency.linearRampToValueAtTime(360, now + 0.22);
+                formant1.frequency.exponentialRampToValueAtTime(150, now + 1.6);
+                formant1.Q.value = 2.8;
+
+                const formant2 = this.ctx.createBiquadFilter();
+                formant2.type = 'bandpass';
+                formant2.frequency.setValueAtTime(620, now);
+                formant2.frequency.linearRampToValueAtTime(840, now + 0.22);
+                formant2.frequency.exponentialRampToValueAtTime(340, now + 1.6);
+                formant2.Q.value = 3.5;
+
+                const chestLowpass = this.ctx.createBiquadFilter();
+                chestLowpass.type = 'lowpass';
+                chestLowpass.frequency.setValueAtTime(210, now);
+                chestLowpass.frequency.exponentialRampToValueAtTime(95, now + 1.6);
+
+                fundOsc.connect(shaper);
+                subOsc.connect(chestLowpass);
+                shaper.connect(formant1);
+                shaper.connect(formant2);
+
+                formant1.connect(vocalMaster);
+                formant2.connect(vocalMaster);
+                chestLowpass.connect(vocalMaster);
+                vocalMaster.connect(this.masterGain);
+
+                fundOsc.start(now);
+                subOsc.start(now);
+                flutterOsc.start(now);
+                fundOsc.stop(now + 1.68);
+                subOsc.stop(now + 1.68);
+                flutterOsc.stop(now + 1.68);
+
+                // 2. IGNITION EXPLOSION & HIGH-PRESSURE FLAMETHROWER BLAST
+                const fireStart = now + 0.12;
+                const fireDur = 1.75;
+                const fireNoise = this.ctx.createBufferSource();
+                fireNoise.buffer = createFireNoiseBuffer(fireDur);
+
+                // Sweeping flame jet filter (whoosh ignition -> roaring inferno)
+                const jetFilter = this.ctx.createBiquadFilter();
+                jetFilter.type = 'bandpass';
+                jetFilter.frequency.setValueAtTime(220, fireStart);
+                jetFilter.frequency.exponentialRampToValueAtTime(1150, fireStart + 0.25);
+                jetFilter.frequency.exponentialRampToValueAtTime(380, fireStart + fireDur);
+                jetFilter.Q.value = 0.75;
+
+                // High-frequency fire sizzle & crackle layer
+                const crackleFilter = this.ctx.createBiquadFilter();
+                crackleFilter.type = 'highpass';
+                crackleFilter.frequency.value = 2400;
+
+                const crackleGain = this.ctx.createGain();
+                crackleGain.gain.setValueAtTime(0.001, fireStart);
+                crackleGain.gain.linearRampToValueAtTime(0.38, fireStart + 0.18);
+                crackleGain.gain.exponentialRampToValueAtTime(0.001, fireStart + fireDur);
+
+                const jetGain = this.ctx.createGain();
+                jetGain.gain.setValueAtTime(0.001, fireStart);
+                jetGain.gain.linearRampToValueAtTime(0.85, fireStart + 0.16);
+                jetGain.gain.setValueAtTime(0.75, fireStart + 0.75);
+                jetGain.gain.exponentialRampToValueAtTime(0.001, fireStart + fireDur);
+
+                fireNoise.connect(jetFilter);
+                fireNoise.connect(crackleFilter);
+                jetFilter.connect(jetGain);
+                crackleFilter.connect(crackleGain);
+                jetGain.connect(this.masterGain);
+                crackleGain.connect(this.masterGain);
+
+                fireNoise.start(fireStart);
+                fireNoise.stop(fireStart + fireDur);
+
+                // 3. SUB-BASS IGNITION THUMP (felt impact when fire erupts)
+                const boomOsc = this.ctx.createOscillator();
+                const boomGain = this.ctx.createGain();
+                boomOsc.type = 'sine';
+                boomOsc.frequency.setValueAtTime(110, fireStart);
+                boomOsc.frequency.exponentialRampToValueAtTime(32, fireStart + 0.45);
+                boomGain.gain.setValueAtTime(0.65, fireStart);
+                boomGain.gain.exponentialRampToValueAtTime(0.001, fireStart + 0.48);
+                boomOsc.connect(boomGain);
+                boomGain.connect(this.masterGain);
+                boomOsc.start(fireStart);
+                boomOsc.stop(fireStart + 0.5);
+            }
+        }
+
+        const audio = new RealisticAudio();
+
+        // ----------------------------------------------------------------------------
+        // 2. PROCEDURAL TEXTURES & ARTICULATED 3D HUMANOID CHARACTERS
+        // ----------------------------------------------------------------------------
+        function createNumberPatchTexture(numStr, bgHex = '#ffffff', textHex = '#0f172a') {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+
+            ctx.fillStyle = bgHex;
+            ctx.fillRect(0, 0, 256, 128);
+
+            ctx.strokeStyle = '#0f766e';
+            ctx.lineWidth = 8;
+            ctx.strokeRect(6, 6, 244, 116);
+
+            ctx.fillStyle = textHex;
+            ctx.font = '700 72px Oswald, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(numStr, 128, 68);
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.needsUpdate = true;
+            return tex;
+        }
+
+        function createGuardMaskTexture(shape = 'triangle') {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 256;
+            const ctx = canvas.getContext('2d');
+
+            ctx.fillStyle = '#18181b';
+            ctx.fillRect(0, 0, 256, 256);
+
+            // Subtle mesh visor texture
+            ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+            ctx.lineWidth = 2;
+            for (let y = 0; y < 256; y += 8) {
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(256, y);
+                ctx.stroke();
+            }
+
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 14;
+            ctx.lineJoin = 'round';
+
+            if (shape === 'circle') {
+                ctx.beginPath();
+                ctx.arc(128, 128, 56, 0, Math.PI * 2);
+                ctx.stroke();
+            } else if (shape === 'triangle') {
+                ctx.beginPath();
+                ctx.moveTo(128, 70);
+                ctx.lineTo(72, 174);
+                ctx.lineTo(184, 174);
+                ctx.closePath();
+                ctx.stroke();
+            } else {
+                ctx.strokeRect(76, 76, 104, 104);
+            }
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.needsUpdate = true;
+            return tex;
+        }
+
+        /**
+         * Builds a realistic articulated 3D contestant in green tracksuit with white stripes,
+         * numbered chest & back patches, articulated shoulders/elbows/hips/knees, hands & shoes.
+         */
+        function createContestantModel(options = {}) {
+            const {
+                number = '456',
+                skinTone = 0xe8b48a,
+                hairColor = 0x1c1917,
+                isMainPlayer = false
+            } = options;
+
+            const root = new THREE.Group();
+
+            // Authentic Squid Game emerald-teal tracksuit fabric
+            const suitMat = new THREE.MeshStandardMaterial({
+                color: 0x0f766e,
+                roughness: 0.62,
+                metalness: 0.04
+            });
+            const stripeMat = new THREE.MeshStandardMaterial({
+                color: 0xf8fafc,
+                roughness: 0.45
+            });
+            const skinMat = new THREE.MeshStandardMaterial({
+                color: skinTone,
+                roughness: 0.52
+            });
+            const hairMat = new THREE.MeshStandardMaterial({
+                color: hairColor,
+                roughness: 0.78
+            });
+            const shoeMat = new THREE.MeshStandardMaterial({
+                color: 0xf1f5f9,
+                roughness: 0.45
+            });
+            const soleMat = new THREE.MeshStandardMaterial({
+                color: 0x1e293b,
+                roughness: 0.8
+            });
+
+            // Pelvis / Tracksuit Pants Top
+            const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.24, 0.29), suitMat);
+            pelvis.position.y = 0.94;
+            pelvis.castShadow = true;
+            pelvis.receiveShadow = true;
+            root.add(pelvis);
+
+            // Torso Jacket
+            const torso = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.66, 0.33), suitMat);
+            torso.position.y = 1.38;
+            torso.castShadow = true;
+            torso.receiveShadow = true;
+            root.add(torso);
+
+            // White Zipper & Collar Trim
+            const zipper = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.65, 0.34), stripeMat);
+            zipper.position.y = 1.38;
+            root.add(zipper);
+
+            const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.21, 0.11, 16), stripeMat);
+            collar.position.y = 1.74;
+            root.add(collar);
+
+            // White Number Patches (Front Left Chest + Back Center)
+            const patchTex = createNumberPatchTexture(number);
+            const patchMat = new THREE.MeshStandardMaterial({ map: patchTex, roughness: 0.5 });
+
+            const chestPatch = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.085), patchMat);
+            chestPatch.position.set(0.14, 1.50, 0.168);
+            root.add(chestPatch);
+
+            const backPatch = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.17), patchMat);
+            backPatch.position.set(0, 1.44, -0.168);
+            backPatch.rotation.y = Math.PI;
+            root.add(backPatch);
+
+            // Neck & Articulated Head
+            const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.095, 0.14, 12), skinMat);
+            neck.position.y = 1.80;
+            root.add(neck);
+
+            const headGroup = new THREE.Group();
+            headGroup.position.y = 2.00;
+
+            const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.225, 24, 24), skinMat);
+            cranium.scale.set(0.90, 1.06, 0.96);
+            cranium.castShadow = true;
+            headGroup.add(cranium);
+
+            // Sculpted Hair
+            const hairCap = new THREE.Mesh(
+                new THREE.SphereGeometry(0.234, 24, 20, 0, Math.PI * 2, 0, Math.PI * 0.56),
+                hairMat
+            );
+            hairCap.rotation.x = -0.24;
+            hairCap.position.y = 0.02;
+            hairCap.castShadow = true;
+            headGroup.add(hairCap);
+
+            // Subtle facial features
+            const eyeMat = new THREE.MeshBasicMaterial({ color: 0x1e293b });
+            const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), eyeMat);
+            eyeL.position.set(-0.07, 0.01, 0.205);
+            const eyeR = eyeL.clone();
+            eyeR.position.x = 0.07;
+            headGroup.add(eyeL, eyeR);
+
+            root.add(headGroup);
+
+            // Articulated Arms
+            function createArm(side) {
+                const shoulder = new THREE.Group();
+                shoulder.position.set(side * 0.35, 1.64, 0);
+
+                const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.072, 0.54, 12), suitMat);
+                sleeve.position.y = -0.25;
+                sleeve.castShadow = true;
+                shoulder.add(sleeve);
+
+                // White tracksuit sleeve stripe
+                const armStripe = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.50, 0.045), stripeMat);
+                armStripe.position.set(side * 0.076, -0.25, 0);
+                shoulder.add(armStripe);
+
+                const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.074, 0.074, 0.05, 12), stripeMat);
+                cuff.position.y = -0.50;
+                shoulder.add(cuff);
+
+                const hand = new THREE.Mesh(new THREE.SphereGeometry(0.068, 12, 12), skinMat);
+                hand.scale.set(0.85, 1.15, 0.95);
+                hand.position.y = -0.56;
+                hand.castShadow = true;
+                shoulder.add(hand);
+
+                return shoulder;
+            }
+
+            const leftArm = createArm(-1);
+            const rightArm = createArm(1);
+            root.add(leftArm, rightArm);
+
+            // Articulated Legs & Slip-on Canvas Shoes
+            function createLeg(side) {
+                const hip = new THREE.Group();
+                hip.position.set(side * 0.145, 0.85, 0);
+
+                const pantLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.084, 0.74, 12), suitMat);
+                pantLeg.position.y = -0.37;
+                pantLeg.castShadow = true;
+                hip.add(pantLeg);
+
+                const legStripe = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.70, 0.045), stripeMat);
+                legStripe.position.set(side * 0.092, -0.37, 0);
+                hip.add(legStripe);
+
+                const shoeUpper = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.09, 0.27), shoeMat);
+                shoeUpper.position.set(0, -0.78, 0.045);
+                shoeUpper.castShadow = true;
+                hip.add(shoeUpper);
+
+                const shoeSole = new THREE.Mesh(new THREE.BoxGeometry(0.156, 0.03, 0.276), soleMat);
+                shoeSole.position.set(0, -0.835, 0.045);
+                hip.add(shoeSole);
+
+                return hip;
+            }
+
+            const leftLeg = createLeg(-1);
+            const rightLeg = createLeg(1);
+            root.add(leftLeg, rightLeg);
+
+            // Subtle ground footing ring for main player clarity
+            let ringMesh = null;
+            if (isMainPlayer) {
+                const ringGeo = new THREE.RingGeometry(0.42, 0.50, 32);
+                const ringMat = new THREE.MeshBasicMaterial({
+                    color: 0xfbbf24,
+                    side: THREE.DoubleSide,
+                    transparent: true,
+                    opacity: 0.75
+                });
+                ringMesh = new THREE.Mesh(ringGeo, ringMat);
+                ringMesh.rotation.x = -Math.PI / 2;
+                ringMesh.position.y = 0.02;
+                root.add(ringMesh);
+            }
+
+            return { root, headGroup, leftArm, rightArm, leftLeg, rightLeg, ringMesh };
+        }
+
+        /**
+         * Builds a red-jumpsuit masked guard for the start and finish platforms.
+         */
+        function createMaskedGuard(shape = 'triangle') {
+            const root = new THREE.Group();
+
+            const redSuitMat = new THREE.MeshStandardMaterial({ color: 0xbe123c, roughness: 0.58 });
+            const blackGearMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.45 });
+            const maskTex = createGuardMaskTexture(shape);
+            const maskMat = new THREE.MeshStandardMaterial({ map: maskTex, roughness: 0.35 });
+
+            const torso = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.72, 0.32), redSuitMat);
+            torso.position.y = 1.36;
+            torso.castShadow = true;
+            root.add(torso);
+
+            const belt = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.09, 0.34), blackGearMat);
+            belt.position.y = 1.05;
+            root.add(belt);
+
+            // Hooded Head + Fencing Mask
+            const hood = new THREE.Mesh(new THREE.SphereGeometry(0.24, 20, 20), redSuitMat);
+            hood.position.y = 1.98;
+            hood.castShadow = true;
+            root.add(hood);
+
+            const maskFace = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.19, 0.34, 18, 1, false, -Math.PI * 0.38, Math.PI * 0.76), maskMat);
+            maskFace.position.set(0, 1.97, 0.04);
+            root.add(maskFace);
+
+            // Arms folded behind back / attentive posture
+            [-1, 1].forEach(side => {
+                const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.07, 0.58, 10), redSuitMat);
+                arm.position.set(side * 0.34, 1.36, -0.05);
+                arm.rotation.x = 0.22;
+                arm.rotation.z = side * -0.08;
+                arm.castShadow = true;
+                root.add(arm);
+
+                const glove = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 10), blackGearMat);
+                glove.position.set(side * 0.31, 1.07, -0.11);
+                root.add(glove);
+
+                const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.085, 0.85, 10), redSuitMat);
+                leg.position.set(side * 0.14, 0.48, 0);
+                leg.castShadow = true;
+                root.add(leg);
+
+                const boot = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.28), blackGearMat);
+                boot.position.set(side * 0.14, 0.07, 0.04);
+                boot.castShadow = true;
+                root.add(boot);
+            });
+
+            return root;
+        }
+
+        // ----------------------------------------------------------------------------
+        // 3. THREE.JS SCENE & NATURAL GOLDEN-HOUR HIGH-ALTITUDE SKY ENVIRONMENT
+        // ----------------------------------------------------------------------------
+        const container = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0xbae6fd, 0.0068);
+
+        const camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.1, 450);
+        const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.08;
+        container.appendChild(renderer.domElement);
+
+        // Crisp Natural Azure Sky Dome with Warm Golden-Hour Horizon
+        const skyGeo = new THREE.SphereGeometry(320, 32, 32);
+        const skyMat = new THREE.ShaderMaterial({
+            side: THREE.BackSide,
+            depthWrite: false,
+            uniforms: {
+                zenithColor: { value: new THREE.Color(0x0284c7) },   // Deep natural azure blue
+                midSkyColor: { value: new THREE.Color(0x38bdf8) },   // Bright clear daytime sky
+                horizonColor: { value: new THREE.Color(0xfef3c7) },  // Warm golden sunlight horizon
+                belowColor: { value: new THREE.Color(0xe0f2fe) },    // Cloud sea mist below
+                sunDir: { value: new THREE.Vector3(0.45, 0.38, -0.80).normalize() }
+            },
+            vertexShader: `
+                varying vec3 vWorldPos;
+                void main() {
+                    vec4 wp = modelMatrix * vec4(position, 1.0);
+                    vWorldPos = wp.xyz;
+                    gl_Position = projectionMatrix * viewMatrix * wp;
+                }
+            `,
+            fragmentShader: `
+                uniform vec3 zenithColor;
+                uniform vec3 midSkyColor;
+                uniform vec3 horizonColor;
+                uniform vec3 belowColor;
+                uniform vec3 sunDir;
+                varying vec3 vWorldPos;
+                void main() {
+                    vec3 dir = normalize(vWorldPos);
+                    float h = dir.y;
+                    vec3 col = mix(horizonColor, midSkyColor, smoothstep(-0.02, 0.28, h));
+                    col = mix(col, zenithColor, smoothstep(0.28, 0.85, h));
+                    col = mix(col, belowColor, smoothstep(-0.02, -0.35, h));
+
+                    // Warm natural sun disc & atmospheric scattering halo
+                    float sunAmt = max(dot(dir, sunDir), 0.0);
+                    col += vec3(1.0, 0.92, 0.72) * pow(sunAmt, 16.0) * 0.35;
+                    col += vec3(1.0, 0.97, 0.88) * smoothstep(0.9982, 0.9995, sunAmt) * 1.4;
+
+                    gl_FragColor = vec4(col, 1.0);
+                }
+            `
+        });
+        scene.add(new THREE.Mesh(skyGeo, skyMat));
+
+        // Natural Sunlight & Sky Hemisphere Lighting
+        const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x94a3b8, 0.95);
+        scene.add(hemiLight);
+
+        const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.55);
+        sunLight.position.set(45, 58, -75);
+        sunLight.castShadow = true;
+        sunLight.shadow.mapSize.width = 2048;
+        sunLight.shadow.mapSize.height = 2048;
+        sunLight.shadow.camera.near = 5;
+        sunLight.shadow.camera.far = 220;
+        const shadowExtent = 55;
+        sunLight.shadow.camera.left = -shadowExtent;
+        sunLight.shadow.camera.right = shadowExtent;
+        sunLight.shadow.camera.top = shadowExtent;
+        sunLight.shadow.camera.bottom = -shadowExtent;
+        sunLight.shadow.bias = -0.0005;
+        scene.add(sunLight);
+
+        // Soft fill light from opposite sky hemisphere
+        const skyFillLight = new THREE.DirectionalLight(0xbae6fd, 0.55);
+        skyFillLight.position.set(-35, 25, 40);
+        scene.add(skyFillLight);
+
+        // High-Altitude Environment: Volumetric Cumulus Clouds & Sunlit Mountain Peaks Far Below
+        const clouds = [];
+        const cloudMat = new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            roughness: 0.92,
+            metalness: 0.0,
+            transparent: true,
+            opacity: 0.92
+        });
+
+        function buildCumulusCloud(x, y, z, scale = 1) {
+            const group = new THREE.Group();
+            const puffCount = 5 + Math.floor(Math.random() * 5);
+            for (let i = 0; i < puffCount; i++) {
+                const r = (2.2 + Math.random() * 2.4) * scale;
+                const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 2), cloudMat);
+                puff.position.set(
+                    (i - puffCount / 2) * 2.1 * scale + (Math.random() - 0.5) * 1.5,
+                    (Math.random() - 0.3) * 1.2 * scale,
+                    (Math.random() - 0.5) * 2.5 * scale
+                );
+                puff.scale.set(1.25, 0.72, 1.0);
+                group.add(puff);
+            }
+            group.position.set(x, y, z);
+            scene.add(group);
+            clouds.push({
+                mesh: group,
+                speed: (0.25 + Math.random() * 0.45) * (Math.random() < 0.5 ? 1 : -1)
+            });
+        }
+
+        // Upper & mid-altitude clouds drifting past the suspension bridge
+        for (let i = 0; i < 26; i++) {
+            const side = i % 2 === 0 ? 1 : -1;
+            const cx = side * (22 + Math.random() * 85);
+            const cy = -8 + Math.random() * 44;
+            const cz = 25 - Math.random() * 195;
+            buildCumulusCloud(cx, cy, cz, 0.9 + Math.random() * 1.4);
+        }
+
+        // Lower cloud sea deck far below the bridge (-38m)
+        for (let i = 0; i < 34; i++) {
+            const cx = (Math.random() - 0.5) * 220;
+            const cy = -36 - Math.random() * 14;
+            const cz = 20 - Math.random() * 210;
+            buildCumulusCloud(cx, cy, cz, 1.8 + Math.random() * 2.2);
+        }
+
+        // Detailed Multi-Ridge Snow-Capped Alpine Mountain Ranges rising through the cloud sea
+        function buildDetailedMountainRange() {
+            const rockMat = new THREE.MeshStandardMaterial({
+                vertexColors: true,
+                roughness: 0.86,
+                metalness: 0.06,
+                flatShading: true
+            });
+
+            function createSculptedMountain(baseRadius, height, seedOffset) {
+                const geo = new THREE.ConeGeometry(baseRadius, height, 28, 14, true);
+                const pos = geo.attributes.position;
+                const colors = new Float32Array(pos.count * 3);
+                const cBase = new THREE.Color(0x334155);    // Deep slate cliff base
+                const cMid = new THREE.Color(0x64748b);     // Sunlit granite mid-slope
+                const cSnow = new THREE.Color(0xf8fafc);    // Crisp alpine snow peak
+                const tmpColor = new THREE.Color();
+
+                for (let i = 0; i < pos.count; i++) {
+                    const vx = pos.getX(i);
+                    const vy = pos.getY(i);
+                    const vz = pos.getZ(i);
+
+                    const normY = (vy + height * 0.5) / height; // 0 at base, 1 at summit
+                    const angle = Math.atan2(vz, vx);
+
+                    // Multi-octave craggy ridge displacement
+                    const ridge1 = Math.sin(angle * 5.0 + seedOffset) * 0.24;
+                    const ridge2 = Math.cos(angle * 9.0 - seedOffset * 1.7 + normY * 4.0) * 0.14;
+                    const crag = Math.sin(vx * 0.22 + vz * 0.19 + seedOffset) * 0.12;
+                    const radialFactor = (1.0 - normY) * (1.0 + ridge1 + ridge2 + crag);
+
+                    const nx = vx * (0.85 + radialFactor * 0.35);
+                    const nz = vz * (0.85 + radialFactor * 0.35);
+                    const ny = vy + (1.0 - normY) * Math.sin(angle * 7.0 + seedOffset) * 2.2;
+                    pos.setXYZ(i, nx, ny, nz);
+
+                    // Elevation-based rock to snowline color blending
+                    const snowThreshold = 0.62 + Math.sin(angle * 6.0 + seedOffset) * 0.07;
+                    if (normY > snowThreshold) {
+                        tmpColor.copy(cMid).lerp(cSnow, Math.min(1, (normY - snowThreshold) / 0.16));
+                    } else {
+                        tmpColor.copy(cBase).lerp(cMid, normY / snowThreshold);
+                    }
+                    colors[i * 3] = tmpColor.r;
+                    colors[i * 3 + 1] = tmpColor.g;
+                    colors[i * 3 + 2] = tmpColor.b;
+                }
+
+                geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+                geo.computeVertexNormals();
+                const mesh = new THREE.Mesh(geo, rockMat);
+                mesh.receiveShadow = true;
+                return mesh;
+            }
+
+            // Build 22 multi-peak mountain massifs surrounding the entire 360-degree horizon
+            for (let i = 0; i < 22; i++) {
+                const angle = (i / 22) * Math.PI * 2;
+                const dist = 118 + (i % 3) * 24 + Math.random() * 18;
+                const mainH = 56 + Math.random() * 48;
+                const mainR = 30 + Math.random() * 18;
+
+                const massif = new THREE.Group();
+                const mainPeak = createSculptedMountain(mainR, mainH, i * 1.9);
+                massif.add(mainPeak);
+
+                // Secondary buttress peaks for realistic alpine silhouette
+                for (let sub = 0; sub < 2; sub++) {
+                    const subH = mainH * (0.55 + Math.random() * 0.25);
+                    const subR = mainR * (0.62 + Math.random() * 0.2);
+                    const subPeak = createSculptedMountain(subR, subH, i * 3.1 + sub * 2.4);
+                    const subAngle = (sub === 0 ? -1 : 1) * (0.7 + Math.random() * 0.5);
+                    subPeak.position.set(
+                        Math.cos(subAngle) * mainR * 0.65,
+                        -(mainH - subH) * 0.5,
+                        Math.sin(subAngle) * mainR * 0.65
+                    );
+                    massif.add(subPeak);
+                }
+
+                massif.position.set(
+                    Math.cos(angle) * dist,
+                    -54 + mainH * 0.44,
+                    -45 + Math.sin(angle) * dist
+                );
+                massif.rotation.y = Math.random() * Math.PI * 2;
+                scene.add(massif);
+            }
+        }
+        buildDetailedMountainRange();
+
+        // 7-Color Sky Rainbows Arching Across the Daylight Horizon
+        function buildSkyRainbow(centerX, centerY, centerZ, innerRadius, bandThickness, arcOpacity) {
+            const rainbowColors = [
+                0xef4444, // Red
+                0xf97316, // Orange
+                0xeab308, // Yellow
+                0x22c55e, // Green
+                0x3b82f6, // Blue
+                0x4f46e5, // Indigo
+                0x9333ea  // Violet
+            ];
+            const rainbowGroup = new THREE.Group();
+            rainbowColors.forEach((hex, idx) => {
+                const rInner = innerRadius + (6 - idx) * bandThickness;
+                const rOuter = rInner + bandThickness * 1.06;
+                const geo = new THREE.RingGeometry(rInner, rOuter, 96, 1, 0, Math.PI);
+                const mat = new THREE.MeshBasicMaterial({
+                    color: hex,
+                    side: THREE.DoubleSide,
+                    transparent: true,
+                    opacity: arcOpacity,
+                    depthWrite: false,
+                    fog: false
+                });
+                const arcMesh = new THREE.Mesh(geo, mat);
+                rainbowGroup.add(arcMesh);
+            });
+            rainbowGroup.position.set(centerX, centerY, centerZ);
+            rainbowGroup.rotation.y = 0.08;
+            scene.add(rainbowGroup);
+            return rainbowGroup;
+        }
+
+        // Primary Grand 7-Color Rainbow & Subtle Secondary Double Rainbow
+        buildSkyRainbow(-18, -28, -168, 92, 2.35, 0.34);
+        buildSkyRainbow(-18, -28, -172, 118, 1.85, 0.14);
+
+        // Articulated 3D Soaring Sky Dragons
+        const skyDragons = [];
+        function createSkyDragon(scaleColor = 0xb91c1c, bellyColor = 0xfbbf24, crestColor = 0xfef08a) {
+            const dragonRoot = new THREE.Group();
+
+            const bodyMat = new THREE.MeshStandardMaterial({
+                color: scaleColor,
+                roughness: 0.42,
+                metalness: 0.18
+            });
+            const bellyMat = new THREE.MeshStandardMaterial({
+                color: bellyColor,
+                roughness: 0.55
+            });
+            const hornMat = new THREE.MeshStandardMaterial({
+                color: crestColor,
+                roughness: 0.35
+            });
+            const wingMembraneMat = new THREE.MeshStandardMaterial({
+                color: scaleColor,
+                emissive: 0x450a0a,
+                emissiveIntensity: 0.2,
+                roughness: 0.5,
+                side: THREE.DoubleSide,
+                transparent: true,
+                opacity: 0.92
+            });
+
+            // Chest / Core Torso
+            const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.78, 2.2, 14), bodyMat);
+            chest.rotation.x = Math.PI / 2;
+            dragonRoot.add(chest);
+
+            const belly = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.65, 2.0, 12), bellyMat);
+            belly.rotation.x = Math.PI / 2;
+            belly.position.y = -0.18;
+            dragonRoot.add(belly);
+
+            // Neck & Horned Head
+            const neckGroup = new THREE.Group();
+            neckGroup.position.set(0, 0.25, -1.1);
+            const neckMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.54, 1.4, 12), bodyMat);
+            neckMesh.rotation.x = Math.PI / 2.3;
+            neckMesh.position.set(0, 0.25, -0.55);
+            neckGroup.add(neckMesh);
+
+            const headGroup = new THREE.Group();
+            headGroup.position.set(0, 0.55, -1.25);
+            const skull = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.52, 0.95), bodyMat);
+            headGroup.add(skull);
+
+            const snout = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.36, 0.75), bodyMat);
+            snout.position.set(0, -0.06, -0.72);
+            headGroup.add(snout);
+
+            // Glowing Golden Eyes & Swept Horns
+            const eyeMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+            [-1, 1].forEach(side => {
+                const eye = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), eyeMat);
+                eye.position.set(side * 0.34, 0.1, -0.22);
+                headGroup.add(eye);
+
+                const horn = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.95, 8), hornMat);
+                horn.position.set(side * 0.24, 0.35, 0.32);
+                horn.rotation.x = -Math.PI * 0.36;
+                horn.rotation.z = side * -0.18;
+                headGroup.add(horn);
+            });
+
+            neckGroup.add(headGroup);
+            dragonRoot.add(neckGroup);
+
+            // Double-Jointed Articulated Wings
+            function createWing(side) {
+                const innerPivot = new THREE.Group();
+                innerPivot.position.set(side * 0.62, 0.22, -0.2);
+
+                const innerBone = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 2.3, 8), bodyMat);
+                innerBone.rotation.z = side * -Math.PI / 2;
+                innerBone.position.x = side * 1.15;
+                innerPivot.add(innerBone);
+
+                const innerMembrane = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 1.65), wingMembraneMat);
+                innerMembrane.rotation.x = -Math.PI / 2;
+                innerMembrane.position.set(side * 1.15, -0.02, 0.55);
+                innerPivot.add(innerMembrane);
+
+                const outerPivot = new THREE.Group();
+                outerPivot.position.set(side * 2.3, 0, 0);
+
+                const outerBone = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.09, 2.5, 8), bodyMat);
+                outerBone.rotation.z = side * -Math.PI / 2;
+                outerBone.position.x = side * 1.25;
+                outerPivot.add(outerBone);
+
+                const outerMembrane = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 1.45), wingMembraneMat);
+                outerMembrane.rotation.x = -Math.PI / 2;
+                outerMembrane.position.set(side * 1.25, -0.02, 0.45);
+                outerPivot.add(outerMembrane);
+
+                innerPivot.add(outerPivot);
+                return { innerPivot, outerPivot };
+            }
+
+            const leftWing = createWing(-1);
+            const rightWing = createWing(1);
+            dragonRoot.add(leftWing.innerPivot, rightWing.innerPivot);
+
+            // Multi-Segment Undulating Tail
+            const tailSegments = [];
+            let parentTail = dragonRoot;
+            for (let i = 0; i < 6; i++) {
+                const segPivot = new THREE.Group();
+                segPivot.position.set(0, 0, i === 0 ? 1.1 : 0.92);
+                const rStart = 0.52 * Math.pow(0.78, i);
+                const rEnd = 0.52 * Math.pow(0.78, i + 1);
+                const segMesh = new THREE.Mesh(new THREE.CylinderGeometry(rEnd, rStart, 0.96, 10), bodyMat);
+                segMesh.rotation.x = Math.PI / 2;
+                segMesh.position.z = 0.48;
+                segPivot.add(segMesh);
+
+                const spine = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.34, 6), hornMat);
+                spine.position.set(0, rStart + 0.1, 0.45);
+                segPivot.add(spine);
+
+                parentTail.add(segPivot);
+                tailSegments.push(segPivot);
+                parentTail = segPivot;
+            }
+
+            scene.add(dragonRoot);
+            return {
+                root: dragonRoot,
+                neckGroup,
+                leftWing,
+                rightWing,
+                tailSegments
+            };
+        }
+
+        // Spawn 4 soaring dragons patrolling different altitudes and orbits
+        const dragonConfigs = [
+            { color: 0xb91c1c, belly: 0xfbbf24, crest: 0xfef08a, radiusX: 62, radiusZ: 74, centerZ: -42, alt: 24, speed: 0.22, phase: 0.4, scale: 1.45 },
+            { color: 0x0f766e, belly: 0x99f6e4, crest: 0xfde047, radiusX: 76, radiusZ: 88, centerZ: -48, alt: 33, speed: -0.18, phase: 2.3, scale: 1.65 },
+            { color: 0xc2410c, belly: 0xfed7aa, crest: 0xfef08a, radiusX: 54, radiusZ: 68, centerZ: -38, alt: 18, speed: 0.27, phase: 4.1, scale: 1.25 },
+            { color: 0x1d4ed8, belly: 0xbfdbfe, crest: 0xfacc15, radiusX: 84, radiusZ: 96, centerZ: -52, alt: 40, speed: -0.15, phase: 5.5, scale: 1.8 }
+        ];
+
+        dragonConfigs.forEach(cfg => {
+            const dModel = createSkyDragon(cfg.color, cfg.belly, cfg.crest);
+            dModel.root.scale.setScalar(cfg.scale);
+            skyDragons.push({ ...dModel, cfg, attackSwoop: 0, attackTarget: null });
+        });
+
+        // Dragon Fire-Breathing Hazards Near the Finish Line
+        const dragonFireHazards = [];
+        let dragonFireCooldown = 2.5;
+
+        function spawnDragonFireAttack(targetZ) {
+            // Pick one of the lower patrol dragons to swoop and breathe fire
+            const attacker = skyDragons[Math.floor(Math.random() * Math.min(3, skyDragons.length))];
+            const targetX = Math.random() < 0.5 ? -LANE_OFFSET_X : LANE_OFFSET_X;
+
+            if (attacker) {
+                attacker.attackSwoop = 1.0;
+                attacker.attackTarget = new THREE.Vector3(targetX, 9.5, targetZ);
+            }
+
+            audio.playDragonFireRoar();
+
+            // Warning scorch ring on the bridge row before & during flames
+            const warnGeo = new THREE.RingGeometry(0.45, 1.28, 28);
+            const warnMat = new THREE.MeshBasicMaterial({
+                color: 0xf97316,
+                side: THREE.DoubleSide,
+                transparent: true,
+                opacity: 0.78
+            });
+            const warnRing = new THREE.Mesh(warnGeo, warnMat);
+            warnRing.rotation.x = -Math.PI / 2;
+            warnRing.position.set(targetX, 0.08, targetZ);
+            scene.add(warnRing);
+
+            // Volumetric Fireball & Rising Flame Column Group
+            const fireGroup = new THREE.Group();
+            fireGroup.position.set(targetX, 9.5, targetZ);
+
+            const coreMat = new THREE.MeshBasicMaterial({
+                color: 0xfef08a,
+                transparent: true,
+                opacity: 0.95
+            });
+            const outerMat = new THREE.MeshBasicMaterial({
+                color: 0xea580c,
+                transparent: true,
+                opacity: 0.82
+            });
+
+            const flamePuffs = [];
+            for (let i = 0; i < 14; i++) {
+                const puff = new THREE.Mesh(
+                    new THREE.DodecahedronGeometry(0.42 + Math.random() * 0.45, 1),
+                    i % 2 === 0 ? coreMat : outerMat
+                );
+                puff.position.set(
+                    (Math.random() - 0.5) * 1.15,
+                    Math.random() * 2.4,
+                    (Math.random() - 0.5) * 1.15
+                );
+                fireGroup.add(puff);
+                flamePuffs.push(puff);
+            }
+
+            scene.add(fireGroup);
+
+            dragonFireHazards.push({
+                x: targetX,
+                z: targetZ,
+                fireGroup,
+                flamePuffs,
+                warnRing,
+                timer: 0,
+                descendDuration: 0.75,
+                burnDuration: 2.35,
+                totalDuration: 3.1
+            });
+        }
+
+        function updateDragonFireHazards(dt) {
+            for (let i = dragonFireHazards.length - 1; i >= 0; i--) {
+                const hz = dragonFireHazards[i];
+                hz.timer += dt;
+
+                // Descend flame stream from sky dragon onto bridge deck, then blaze on deck
+                if (hz.timer < hz.descendDuration) {
+                    const p = hz.timer / hz.descendDuration;
+                    hz.fireGroup.position.y = THREE.MathUtils.lerp(9.5, 0.35, p);
+                    hz.warnRing.scale.setScalar(0.85 + Math.sin(hz.timer * 22) * 0.18);
+                } else {
+                    hz.fireGroup.position.y = 0.35;
+                    const fade = Math.max(0, 1 - (hz.timer - hz.descendDuration) / hz.burnDuration);
+                    hz.warnRing.material.opacity = fade * 0.75;
+                    hz.fireGroup.scale.setScalar(0.75 + fade * 0.45);
+                }
+
+                hz.flamePuffs.forEach((puff, idx) => {
+                    puff.rotation.y += 5.5 * dt;
+                    puff.rotation.x += 3.8 * dt;
+                    puff.position.y = ((hz.timer * 4.2 + idx * 0.31) % 2.2);
+                });
+
+                // Active flame collision check once fire reaches bridge height (y <= 2.4)
+                const isBurningDeck = hz.timer >= hz.descendDuration * 0.78 && hz.timer <= hz.totalDuration - 0.25;
+                if (isBurningDeck) {
+                    // Check local player
+                    if (playerState.state !== 'falling' && !gameWon) {
+                        const dx = playerState.pos.x - hz.x;
+                        const dz = playerState.pos.z - hz.z;
+                        if (Math.hypot(dx, dz) < 1.22 && playerState.pos.y < 1.6) {
+                            triggerPlayerBurnDeath();
+                        }
+                    }
+
+                    // Check AI competitors
+                    aiPlayers.forEach(ai => {
+                        if (ai.state === 'idle' || ai.state === 'jumping') {
+                            const dx = ai.pos.x - hz.x;
+                            const dz = ai.pos.z - hz.z;
+                            if (Math.hypot(dx, dz) < 1.22 && ai.pos.y < 1.6) {
+                                ai.state = 'falling';
+                                ai.fallVelY = -1.5;
+                            }
+                        }
+                    });
+                }
+
+                if (hz.timer >= hz.totalDuration) {
+                    scene.remove(hz.fireGroup);
+                    scene.remove(hz.warnRing);
+                    hz.warnRing.geometry.dispose();
+                    hz.warnRing.material.dispose();
+                    dragonFireHazards.splice(i, 1);
+                }
+            }
+        }
+
+        // ----------------------------------------------------------------------------
+        // 4. GLASS BRIDGE ARCHITECTURE & REALISTIC TEMPERED VS. FRAGILE GLASS
+        // ----------------------------------------------------------------------------
+        const bridgeGroup = new THREE.Group();
+        scene.add(bridgeGroup);
+
+        const ROW_SPACING = 3.1;
+        const LANE_OFFSET_X = 1.32;
+        const PANEL_WIDTH = 2.05;
+        const PANEL_DEPTH = 2.15;
+        const PANEL_THICKNESS = 0.09;
+
+        let totalRows = 14;
+        let bridgeRows = [];
+        let landingMarkers = [];
+        let activeShards = [];
+
+        const brushedSteelMat = new THREE.MeshStandardMaterial({
+            color: 0x475569,
+            roughness: 0.36,
+            metalness: 0.82
+        });
+        const darkIronMat = new THREE.MeshStandardMaterial({
+            color: 0x1e293b,
+            roughness: 0.48,
+            metalness: 0.72
+        });
+        const deckConcreteMat = new THREE.MeshStandardMaterial({
+            color: 0x334155,
+            roughness: 0.78,
+            metalness: 0.12
+        });
+        const hazardTrimMat = new THREE.MeshStandardMaterial({
+            color: 0xd97706,
+            roughness: 0.45,
+            metalness: 0.25
+        });
+        const halogenBulbMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+
+        function createGlassMaterial(isTempered) {
+            return new THREE.MeshPhysicalMaterial({
+                color: isTempered ? 0xdbeafe : 0xe0f2fe,
+                transparent: true,
+                opacity: 0.46,
+                roughness: 0.07,
+                metalness: 0.05,
+                reflectivity: 0.9,
+                clearcoat: 1.0,
+                clearcoatRoughness: 0.06
+            });
+        }
+
+        function spawnGlassShatterEffect(x, y, z) {
+            const shardMat = new THREE.MeshPhysicalMaterial({
+                color: 0xe0f2fe,
+                transparent: true,
+                opacity: 0.78,
+                roughness: 0.08,
+                side: THREE.DoubleSide
+            });
+
+            for (let i = 0; i < 34; i++) {
+                const w = 0.14 + Math.random() * 0.28;
+                const h = 0.14 + Math.random() * 0.28;
+                const shardGeo = new THREE.BufferGeometry();
+                const verts = new Float32Array([
+                    0, 0, 0,
+                    w, 0.04, (Math.random() - 0.5) * 0.1,
+                    (Math.random() - 0.5) * w, 0.02, h
+                ]);
+                shardGeo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+                shardGeo.computeVertexNormals();
+
+                const mesh = new THREE.Mesh(shardGeo, shardMat);
+                mesh.position.set(
+                    x + (Math.random() - 0.5) * (PANEL_WIDTH - 0.2),
+                    y + (Math.random() - 0.5) * 0.06,
+                    z + (Math.random() - 0.5) * (PANEL_DEPTH - 0.2)
+                );
+                mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+                scene.add(mesh);
+
+                activeShards.push({
+                    mesh,
+                    vx: (Math.random() - 0.5) * 3.4,
+                    vy: -1.0 - Math.random() * 3.2,
+                    vz: (Math.random() - 0.5) * 3.4,
+                    rx: (Math.random() - 0.5) * 14,
+                    ry: (Math.random() - 0.5) * 14,
+                    rz: (Math.random() - 0.5) * 14,
+                    life: 2.2 + Math.random() * 0.8
+                });
+            }
+        }
+
+        function buildPlatform(zCenter, depth, label) {
+            const group = new THREE.Group();
+            group.position.set(0, 0, zCenter);
+
+            const deck = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.65, depth), deckConcreteMat);
+            deck.position.y = -0.325;
+            deck.receiveShadow = true;
+            deck.castShadow = true;
+            group.add(deck);
+
+            // Safety Curb & Yellow Edge Trim
+            const frontTrim = new THREE.Mesh(new THREE.BoxGeometry(7.3, 0.14, 0.18), hazardTrimMat);
+            frontTrim.position.set(0, -0.02, label === 'START' ? -depth / 2 : depth / 2);
+            group.add(frontTrim);
+
+            // Steel Perimeter Handrails
+            const postPositions = [
+                [-3.45, -depth / 2 + 0.2], [-3.45, 0], [-3.45, depth / 2 - 0.2],
+                [ 3.45, -depth / 2 + 0.2], [ 3.45, 0], [ 3.45, depth / 2 - 0.2]
+            ];
+            postPositions.forEach(([px, pz]) => {
+                const post = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.15, 8), brushedSteelMat);
+                post.position.set(px, 0.575, pz);
+                post.castShadow = true;
+                group.add(post);
+            });
+
+            [-3.45, 3.45].forEach(rx => {
+                const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, depth - 0.3), brushedSteelMat);
+                topRail.position.set(rx, 1.12, 0);
+                group.add(topRail);
+
+                const midRail = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, depth - 0.3), brushedSteelMat);
+                midRail.position.set(rx, 0.62, 0);
+                group.add(midRail);
+            });
+
+            // Portal Archway Frame on Start & Finish
+            const archZ = label === 'START' ? depth / 2 - 0.35 : -depth / 2 + 0.35;
+            [-3.45, 3.45].forEach(px => {
+                const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.28, 6.2, 0.28), darkIronMat);
+                pillar.position.set(px, 3.1, archZ);
+                pillar.castShadow = true;
+                group.add(pillar);
+            });
+            const lintel = new THREE.Mesh(new THREE.BoxGeometry(7.3, 0.35, 0.35), darkIronMat);
+            lintel.position.set(0, 6.1, archZ);
+            group.add(lintel);
+
+            bridgeGroup.add(group);
+        }
+
+        function buildBridge(rowsCount) {
+            totalRows = rowsCount;
+            document.getElementById('hud-total').textContent = totalRows;
+
+            // Clear previous bridge meshes
+            while (bridgeGroup.children.length > 0) {
+                const child = bridgeGroup.children[0];
+                bridgeGroup.remove(child);
+            }
+            bridgeRows = [];
+            landingMarkers = [];
+
+            const startPlatformDepth = 6.2;
+            const startZ = 3.1;
+            buildPlatform(startZ, startPlatformDepth, 'START');
+
+            const firstRowZ = -ROW_SPACING;
+            const lastRowZ = -totalRows * ROW_SPACING;
+            const finishPlatformDepth = 6.8;
+            const finishZ = lastRowZ - ROW_SPACING - finishPlatformDepth / 2 + 1.4;
+            buildPlatform(finishZ, finishPlatformDepth, 'FINISH');
+
+            // Guard rails & Masked Guards at Start & Finish
+            const startGuardL = createMaskedGuard('triangle');
+            startGuardL.position.set(-2.65, 0, startZ - 1.4);
+            startGuardL.rotation.y = Math.PI * 0.85;
+            bridgeGroup.add(startGuardL);
+
+            const startGuardR = createMaskedGuard('circle');
+            startGuardR.position.set(2.65, 0, startZ - 1.4);
+            startGuardR.rotation.y = -Math.PI * 0.85;
+            bridgeGroup.add(startGuardR);
+
+            const finishGuard = createMaskedGuard('square');
+            finishGuard.position.set(0, 0, finishZ - 1.6);
+            bridgeGroup.add(finishGuard);
+
+            // Longitudinal Steel I-Beam Stringers supporting the glass rows
+            const bridgeSpanLength = Math.abs(finishZ - startZ);
+            const bridgeMidZ = (startZ + finishZ) / 2;
+
+            [-LANE_OFFSET_X - 0.72, -LANE_OFFSET_X + 0.72, LANE_OFFSET_X - 0.72, LANE_OFFSET_X + 0.72].forEach(beamX => {
+                const beam = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.24, bridgeSpanLength), brushedSteelMat);
+                beam.position.set(beamX, -0.16, bridgeMidZ);
+                beam.castShadow = true;
+                beam.receiveShadow = true;
+                bridgeGroup.add(beam);
+            });
+
+            // Overhead Suspension Cables & Lamp Gantries for Depth Perception
+            const towerZPositions = [startZ - 2.6, bridgeMidZ, finishZ + 2.8];
+            towerZPositions.forEach(tz => {
+                [-3.45, 3.45].forEach(px => {
+                    const mast = new THREE.Mesh(new THREE.BoxGeometry(0.24, 7.6, 0.24), darkIronMat);
+                    mast.position.set(px, 3.8, tz);
+                    mast.castShadow = true;
+                    bridgeGroup.add(mast);
+                });
+                const crossBeam = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.22, 0.22), darkIronMat);
+                crossBeam.position.set(0, 7.5, tz);
+                bridgeGroup.add(crossBeam);
+
+                [-1.6, 1.6].forEach(lx => {
+                    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 0.16, 12), halogenBulbMat);
+                    lamp.position.set(lx, 7.32, tz);
+                    bridgeGroup.add(lamp);
+                });
+            });
+
+            // Build Glass Stepping Stone Rows (Deterministic or Random Tempered Side)
+            for (let r = 0; r < totalRows; r++) {
+                const rowZ = -(r + 1) * ROW_SPACING;
+                const temperedSide = currentRoomSafeSides && currentRoomSafeSides[r] !== undefined
+                    ? currentRoomSafeSides[r]
+                    : (Math.random() < 0.5 ? 0 : 1); // 0 = Left, 1 = Right
+
+                const rowObj = { index: r, z: rowZ, panels: [] };
+
+                for (let side = 0; side < 2; side++) {
+                    const px = side === 0 ? -LANE_OFFSET_X : LANE_OFFSET_X;
+                    const isTempered = side === temperedSide;
+
+                    // Subtle Steel Frame Gasket around Glass Panel
+                    const frameGroup = new THREE.Group();
+                    frameGroup.position.set(px, 0, rowZ);
+
+                    const glassMesh = new THREE.Mesh(
+                        new THREE.BoxGeometry(PANEL_WIDTH, PANEL_THICKNESS, PANEL_DEPTH),
+                        createGlassMaterial(isTempered)
+                    );
+                    glassMesh.position.y = -PANEL_THICKNESS / 2;
+                    glassMesh.receiveShadow = true;
+                    glassMesh.userData = { rowIndex: r, side };
+                    frameGroup.add(glassMesh);
+
+                    // Thin Chrome Edge Trim
+                    const edgeGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(PANEL_WIDTH, PANEL_THICKNESS, PANEL_DEPTH));
+                    const edgeLines = new THREE.LineSegments(
+                        edgeGeo,
+                        new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 })
+                    );
+                    edgeLines.position.y = -PANEL_THICKNESS / 2;
+                    frameGroup.add(edgeLines);
+
+                    // Target Landing Indicator Ring on Glass Surface
+                    const markerGeo = new THREE.RingGeometry(0.28, 0.36, 24);
+                    const markerMat = new THREE.MeshBasicMaterial({
+                        color: 0xfbbf24,
+                        side: THREE.DoubleSide,
+                        transparent: true,
+                        opacity: 0.0
+                    });
+                    const markerMesh = new THREE.Mesh(markerGeo, markerMat);
+                    markerMesh.rotation.x = -Math.PI / 2;
+                    markerMesh.position.y = 0.015;
+                    frameGroup.add(markerMesh);
+
+                    bridgeGroup.add(frameGroup);
+
+                    const panelData = {
+                        rowIndex: r,
+                        side,
+                        x: px,
+                        z: rowZ,
+                        isTempered,
+                        broken: false,
+                        frameGroup,
+                        glassMesh,
+                        edgeLines,
+                        markerMesh
+                    };
+                    rowObj.panels.push(panelData);
+                    landingMarkers.push({ rowIndex: r, side, mesh: markerMesh });
+                }
+
+                bridgeRows.push(rowObj);
+            }
+
+            return finishZ;
+        }
+
+        // ----------------------------------------------------------------------------
+        // 5. PLAYER STATE, AI COMPETITORS, CHARACTER ANIMATION & MULTIPLAYER SYNC
+        // ----------------------------------------------------------------------------
+        let finishPlatformZ = -48;
+        let gameStarted = false;
+        let gameWon = false;
+        let elapsedSeconds = 0;
+        let fallsCount = 0;
+
+        let localPlayerNumber = '456';
+        let localPlayerName = 'Player 456';
+        let currentRoomCode = null;
+        let currentRoomSafeSides = null;
+
+        const labelsLayer = document.getElementById('player-labels-layer');
+
+        function createFloatingLabelElement(numStr, nameStr, isLocal = false) {
+            const el = document.createElement('div');
+            el.className = 'player-tag';
+            const badge = document.createElement('div');
+            badge.className = `px-2 py-0.5 rounded-full text-[10px] sm:text-xs font-bold tracking-wide shadow-md flex items-center gap-1 ${
+                isLocal
+                    ? 'bg-amber-500 text-slate-950 border border-white'
+                    : 'bg-slate-900/80 text-white border border-white/25'
+            }`;
+            const number = document.createElement('span');
+            number.className = 'font-display';
+            number.textContent = `#${numStr}`;
+            const name = document.createElement('span');
+            name.textContent = nameStr;
+            badge.append(number, name);
+            el.appendChild(badge);
+            labelsLayer.appendChild(el);
+            return el;
+        }
+
+        const mainChar = createContestantModel({
+            number: localPlayerNumber,
+            skinTone: 0xe8b48a,
+            hairColor: 0x1c1917,
+            isMainPlayer: true
+        });
+        scene.add(mainChar.root);
+        let mainLabelEl = createFloatingLabelElement(localPlayerNumber, localPlayerName, true);
+
+        const playerState = {
+            currentRow: -1, // -1 = Start Platform, 0..totalRows-1 = Glass Rows, totalRows = Finish Platform
+            lane: 0,        // -1 = Left, 0 = Center, 1 = Right
+            pos: new THREE.Vector3(0, 0, 2.2),
+            state: 'idle',  // 'idle' | 'jumping' | 'falling'
+            jumpTimer: 0,
+            jumpDuration: 0.42,
+            startJumpPos: new THREE.Vector3(),
+            targetJumpPos: new THREE.Vector3(),
+            targetRow: -1,
+            targetSide: 0,
+            fallTimer: 0,
+            fallVelY: 0
+        };
+
+        const aiPlayers = [];
+        const remotePlayersMap = new Map();
+        let hostPlayerIndex = 0;
+        let hostInitialized = false;
+        let hostPendingJump = false;
+        let hostCanJump = false;
+        let hostLastLocalJumpId = 0;
+
+        function updateHostedControls() {
+            if (!hostedBridgeMode) return;
+            const disabled = !hostCanJump || hostPendingJump || !gameStarted || gameWon || playerState.state !== 'idle';
+            btnLeft.disabled = disabled;
+            btnRight.disabled = disabled;
+        }
+
+        function applyHostedState(state, index = hostPlayerIndex, names = []) {
+            if (!state?.players?.length) return;
+            hostPlayerIndex = index;
+            const local = state.players[hostPlayerIndex];
+            if (!local) return;
+
+            if (state.rowCount && state.rowCount !== totalRows) {
+                currentRoomSafeSides = null;
+                finishPlatformZ = buildBridge(state.rowCount);
+            }
+
+            const getScenePosition = player => new THREE.Vector3(player.x, player.y || 0, player.z);
+            const localName = local.username || names[hostPlayerIndex] || `Player ${hostPlayerIndex + 1}`;
+            if (localName !== localPlayerName) {
+                localPlayerName = localName;
+                mainLabelEl.remove();
+                mainLabelEl = createFloatingLabelElement(localPlayerNumber, localPlayerName, true);
+            }
+
+            if (!hostInitialized) {
+                playerState.currentRow = (local.progress || 0) - 1;
+                playerState.pos.copy(getScenePosition(local));
+                playerState.state = local.falling ? 'falling' : 'idle';
+                hostLastLocalJumpId = local.lastJump?.id || 0;
+                hostInitialized = true;
+            }
+
+            gameStarted = state.status === 'playing';
+            hostCanJump = gameStarted && !local.finished && !local.falling && !local.jumping;
+            const localJumpPending = local.lastJump && local.lastJump.id > hostLastLocalJumpId;
+            gameWon = state.status === 'finished' || (local.finished && !localJumpPending);
+            fallsCount = local.falls || 0;
+
+            state.players.forEach((player, playerIndex) => {
+                if (playerIndex === hostPlayerIndex) return;
+                const key = String(playerIndex);
+                let remote = remotePlayersMap.get(key);
+                if (!remote) {
+                    const model = createContestantModel({
+                        number: playerIndex === 0 ? '001' : '002',
+                        skinTone: 0xdfb088,
+                        hairColor: 0x18181b,
+                        isMainPlayer: false
+                    });
+                    model.root.rotation.y = Math.PI;
+                    scene.add(model.root);
+                    remote = {
+                        model,
+                        labelEl: createFloatingLabelElement(
+                            playerIndex === 0 ? '001' : '002',
+                            player.username || names[playerIndex] || `Player ${playerIndex + 1}`
+                        ),
+                        pos: player.jumping && player.lastJump
+                            ? new THREE.Vector3(player.lastJump.from.x, player.lastJump.from.y, player.lastJump.from.z)
+                            : getScenePosition(player),
+                        targetPos: getScenePosition(player),
+                        state: player.jumping ? 'jumping' : player.falling ? 'falling' : 'idle',
+                        currentRow: (player.progress || 0) - (player.jumping && player.lastJump?.safe ? 1 : 0),
+                        jumpId: player.lastJump?.id || 0,
+                        lastJump: player.lastJump,
+                        jumpTimer: player.jumping && player.lastJump
+                            ? Math.min(0.42, Math.max(0, (Date.now() - player.lastJump.startedAt) / 1000))
+                            : 0,
+                        jumpDuration: 0.42,
+                        startJumpPos: new THREE.Vector3(),
+                        targetJumpPos: new THREE.Vector3(),
+                        fallTimer: 0,
+                        fallVelY: -2.2
+                    };
+                    if (player.jumping && player.lastJump) {
+                        remote.startJumpPos.set(player.lastJump.from.x, player.lastJump.from.y, player.lastJump.from.z);
+                        remote.targetJumpPos.set(player.lastJump.to.x, player.lastJump.to.y, player.lastJump.to.z);
+                        remote.pos.lerpVectors(remote.startJumpPos, remote.targetJumpPos, remote.jumpTimer / remote.jumpDuration);
+                        remote.pos.y = Math.sin((remote.jumpTimer / remote.jumpDuration) * Math.PI) * 1.22;
+                    }
+                    remotePlayersMap.set(key, remote);
+                }
+                const name = player.username || names[playerIndex] || `Player ${playerIndex + 1}`;
+                const label = remote.labelEl.querySelector('span:last-child');
+                if (label && label.textContent !== name) label.textContent = name;
+                if (player.lastJump && player.lastJump.id > remote.jumpId) {
+                    remote.jumpId = player.lastJump.id;
+                    remote.lastJump = player.lastJump;
+                    remote.jumpTimer = Math.min(0.42, Math.max(0, (Date.now() - player.lastJump.startedAt) / 1000));
+                    remote.startJumpPos.set(player.lastJump.from.x, player.lastJump.from.y, player.lastJump.from.z);
+                    remote.targetJumpPos.set(player.lastJump.to.x, player.lastJump.to.y, player.lastJump.to.z);
+                    remote.pos.copy(remote.startJumpPos);
+                    remote.state = 'jumping';
+                    remote.fallTimer = 0;
+                } else if (player.falling && player.lastFall?.reason === 'burn' && remote.state !== 'falling') {
+                    remote.pos.copy(getScenePosition(player));
+                    remote.state = 'falling';
+                    remote.fallTimer = 0.85;
+                    remote.fallVelY = -4.0;
+                } else if (player.falling && remote.state === 'idle') {
+                    remote.state = 'falling';
+                    remote.fallTimer = 0.85;
+                    remote.fallVelY = -4.0;
+                } else if (remote.state === 'falling' && !player.falling && player.progress === 0) {
+                    remote.pos.copy(getScenePosition(player));
+                    remote.targetPos.copy(remote.pos);
+                    remote.currentRow = -1;
+                    remote.state = 'idle';
+                    remote.fallTimer = 0;
+                    remote.fallVelY = -2.2;
+                } else if (remote.state !== 'jumping' && remote.state !== 'falling') {
+                    remote.targetPos.copy(getScenePosition(player));
+                    remote.currentRow = (player.progress || 0) - 1;
+                }
+            });
+
+            state.revealedPanels?.forEach((reveal, rowIndex) => {
+                if (!reveal) return;
+                bridgeRows[rowIndex]?.panels.forEach((panel, side) => {
+                    const safe = reveal.safeSide === side;
+                    panel.isTempered = safe;
+                    if (panel.hostSafeSide !== reveal.safeSide) {
+                        panel.glassMesh.material.dispose();
+                        panel.glassMesh.material = createGlassMaterial(safe);
+                        panel.hostSafeSide = reveal.safeSide;
+                    }
+                    const isBeingTested = state.players.some(candidate =>
+                        candidate.jumping
+                        && candidate.lastJump?.row === rowIndex
+                        && candidate.lastJump.side === side
+                    );
+                    if (reveal.brokenSides?.includes(side) && !isBeingTested) {
+                        shatterPanel(rowIndex, side, false);
+                    }
+                });
+            });
+
+            if (local.lastJump && local.lastJump.id > hostLastLocalJumpId) {
+                hostLastLocalJumpId = local.lastJump.id;
+                hostPendingJump = false;
+                if (playerState.state === 'idle') {
+                    playerState.currentRow = local.lastJump.row - 1;
+                    if (local.lastJump.from) playerState.pos.copy(getScenePosition(local.lastJump.from));
+                    initiatePlayerJump(local.lastJump.side === 0 ? 'left' : 'right');
+                    if (playerState.state === 'jumping' && local.lastJump.to) {
+                        playerState.targetJumpPos.copy(getScenePosition(local.lastJump.to));
+                    }
+                }
+            }
+
+            if (playerState.state === 'idle' && !local.falling) {
+                playerState.currentRow = (local.progress || 0) - 1;
+                playerState.pos.copy(getScenePosition(local));
+            } else if (playerState.state === 'falling' && !local.falling && local.progress === 0) {
+                playerState.state = 'idle';
+                playerState.currentRow = -1;
+                playerState.pos.copy(getScenePosition(local));
+                playerState.fallTimer = 0;
+                playerState.fallVelY = 0;
+            } else if (local.falling && playerState.state === 'idle') {
+                playerState.pos.copy(getScenePosition(local));
+                playerState.state = 'falling';
+                playerState.fallTimer = 0;
+                playerState.fallVelY = -4.0;
+            }
+            if (local.finished && playerState.state !== 'jumping') gameWon = true;
+            updateTargetIndicators();
+            updateHostedControls();
+        }
+
+        window.addEventListener('message', event => {
+            if (event.source !== window.parent || event.origin !== window.location.origin) return;
+            const data = event.data;
+            if (data?.type === 'FICHAN_BRIDGE_ACTION_ERROR') {
+                hostPendingJump = false;
+                updateHostedControls();
+                return;
+            }
+            if (data?.type === 'FICHAN_BRIDGE_FALL') {
+                triggerPlayerBurnDeath();
+                return;
+            }
+            if (data?.type !== 'FICHAN_BRIDGE_STATE') return;
+            applyHostedState(data.state, data.playerIndex, data.players || []);
+        });
+
+        function requestPlayerJump(side) {
+            if (!gameStarted || gameWon || playerState.state !== 'idle' || hostPendingJump || (hostedBridgeMode && !hostCanJump)) return;
+            if (!hostedBridgeMode) {
+                initiatePlayerJump(side === 0 ? 'left' : 'right');
+                return;
+            }
+            audio.init();
+            hostPendingJump = true;
+            updateHostedControls();
+            window.parent.postMessage({ type: 'FICHAN_BRIDGE_JUMP', side }, window.location.origin);
+        }
+
+        function clearAIPlayers() {
+            aiPlayers.forEach(ai => {
+                scene.remove(ai.model.root);
+                if (ai.labelEl && ai.labelEl.parentNode) {
+                    ai.labelEl.parentNode.removeChild(ai.labelEl);
+                }
+            });
+            aiPlayers.length = 0;
+        }
+
+        function spawnAICompetitors() {
+            clearAIPlayers();
+            if (fichanMode || currentRoomCode) return; // Multiplayer games use only the two socket players.
+
+            const aiSpecs = [
+                { number: '067', name: 'Sae-byeok', skinTone: 0xf1c29b, hairColor: 0x18181b, startX: -1.65, startZ: 2.6, thinkDelay: 1.4 },
+                { number: '218', name: 'Sang-woo',  skinTone: 0xdfb088, hairColor: 0x09090b, startX:  1.65, startZ: 2.5, thinkDelay: 2.1 },
+                { number: '199', name: 'Ali',       skinTone: 0xb97a56, hairColor: 0x1c1917, startX: -0.95, startZ: 3.4, thinkDelay: 2.9 }
+            ];
+
+            aiSpecs.forEach(spec => {
+                const model = createContestantModel({
+                    number: spec.number,
+                    skinTone: spec.skinTone,
+                    hairColor: spec.hairColor,
+                    isMainPlayer: false
+                });
+                model.root.position.set(spec.startX, 0, spec.startZ);
+                model.root.rotation.y = Math.PI;
+                scene.add(model.root);
+
+                const labelEl = createFloatingLabelElement(spec.number, spec.name, false);
+
+                aiPlayers.push({
+                    ...spec,
+                    model,
+                    labelEl,
+                    currentRow: -1,
+                    pos: new THREE.Vector3(spec.startX, 0, spec.startZ),
+                    state: 'idle',
+                    timer: spec.thinkDelay,
+                    jumpTimer: 0,
+                    jumpDuration: 0.44,
+                    startJumpPos: new THREE.Vector3(),
+                    targetJumpPos: new THREE.Vector3(),
+                    targetRow: -1,
+                    targetSide: 0,
+                    fallVelY: 0
+                });
+            });
+        }
+
+        function animateCharacterPose(charObj, state, elapsed, jumpProgress = 0) {
+            if (state === 'idle') {
+                const breathe = Math.sin(elapsed * 3.2) * 0.035;
+                charObj.leftArm.rotation.set(breathe, 0, 0.08);
+                charObj.rightArm.rotation.set(-breathe, 0, -0.08);
+                charObj.leftLeg.rotation.set(0, 0, 0);
+                charObj.rightLeg.rotation.set(0, 0, 0);
+                charObj.headGroup.rotation.y = Math.sin(elapsed * 1.4) * 0.12;
+                charObj.headGroup.rotation.x = 0.06;
+            } else if (state === 'jumping') {
+                const swing = Math.sin(jumpProgress * Math.PI);
+                charObj.leftArm.rotation.set(-swing * 1.15, 0, 0.22);
+                charObj.rightArm.rotation.set(-swing * 1.15, 0, -0.22);
+                charObj.leftLeg.rotation.set(swing * 0.65, 0, 0);
+                charObj.rightLeg.rotation.set(-swing * 0.45, 0, 0);
+                charObj.headGroup.rotation.x = -0.12;
+            } else if (state === 'falling') {
+                const flail = Math.sin(elapsed * 22) * 0.55;
+                charObj.leftArm.rotation.set(-2.5 + flail, 0, 0.45);
+                charObj.rightArm.rotation.set(-2.5 - flail, 0, -0.45);
+                charObj.leftLeg.rotation.set(flail * 0.7, 0, 0.15);
+                charObj.rightLeg.rotation.set(-flail * 0.7, 0, -0.15);
+            }
+        }
+
+        function showToast(text) {
+            const toast = document.getElementById('status-toast');
+            const toastText = document.getElementById('status-toast-text');
+            toastText.textContent = text;
+            toast.classList.remove('opacity-0', '-translate-y-2');
+            toast.classList.add('opacity-100', 'translate-y-0');
+
+            clearTimeout(toast._hideTimeout);
+            toast._hideTimeout = setTimeout(() => {
+                toast.classList.add('opacity-0', '-translate-y-2');
+                toast.classList.remove('opacity-100', 'translate-y-0');
+            }, 2200);
+        }
+
+        function updateTargetIndicators() {
+            const nextRow = playerState.currentRow + 1;
+            landingMarkers.forEach(m => {
+                if (m.rowIndex === nextRow && playerState.state === 'idle' && !gameWon) {
+                    const panel = bridgeRows[nextRow]?.panels[m.side];
+                    m.mesh.material.opacity = panel && !panel.broken ? 0.45 : 0.0;
+                } else {
+                    m.mesh.material.opacity = 0.0;
+                }
+            });
+        }
+
+        function resetPlayerToStart(showFallNotice = true) {
+            playerState.currentRow = -1;
+            playerState.lane = 0;
+            playerState.pos.set(0, 0, 2.2);
+            playerState.state = 'idle';
+            playerState.fallTimer = 0;
+            playerState.fallVelY = 0;
+
+            mainChar.root.position.copy(playerState.pos);
+            mainChar.root.rotation.set(0, Math.PI, 0);
+
+            document.getElementById('hud-step').textContent = '0';
+            updateTargetIndicators();
+
+            if (showFallNotice) {
+                audio.playRespawn();
+                showToast('Fell Through Glass — Restarting at Start');
+            }
+            syncLocalPlayerStateToRoom(true);
+        }
+
+        function triggerPlayerBurnDeath() {
+            if (playerState.state === 'falling' || gameWon) return;
+            if (!hostedBridgeMode) fallsCount++;
+            document.getElementById('hud-falls').textContent = fallsCount;
+            playerState.state = 'falling';
+            playerState.fallTimer = 0.85;
+            playerState.fallVelY = -4.0;
+            showToast('Scorched by Dragon Fire — Restarting at Start');
+            if (hostedBridgeMode) window.parent.postMessage({ type: 'FICHAN_BRIDGE_FALL' }, window.location.origin);
+            syncLocalPlayerStateToRoom(true);
+        }
+
+        function shatterPanel(rowIndex, side, broadcast = true) {
+            const row = bridgeRows[rowIndex];
+            if (!row) return;
+            const panel = row.panels[side];
+            if (!panel || panel.broken) return;
+
+            panel.broken = true;
+            panel.glassMesh.visible = false;
+            panel.edgeLines.visible = false;
+            panel.markerMesh.visible = false;
+
+            spawnGlassShatterEffect(panel.x, 0, panel.z);
+            audio.playGlassShatter();
+            updateTargetIndicators();
+
+            if (broadcast && currentRoomCode) {
+                broadcastBrokenPanel(rowIndex, side);
+            }
+        }
+
+        function initiatePlayerJump(direction) {
+            if (!gameStarted || gameWon || playerState.state !== 'idle') return;
+            audio.init();
+
+            const nextRow = playerState.currentRow + 1;
+            playerState.startJumpPos.copy(playerState.pos);
+            playerState.jumpTimer = 0;
+            playerState.state = 'jumping';
+
+            if (nextRow >= totalRows) {
+                // Jump onto the Finish Platform!
+                playerState.targetRow = totalRows;
+                playerState.targetSide = 0;
+                playerState.targetJumpPos.set(0, 0, finishPlatformZ + 1.8);
+                audio.playJumpWhoosh();
+                updateTargetIndicators();
+                return;
+            }
+
+            // Determine target side (0 = Left, 1 = Right)
+            let targetSide = 0;
+            if (direction === 'left') {
+                targetSide = 0;
+            } else if (direction === 'right') {
+                targetSide = 1;
+            } else {
+                // 'forward': jump straight ahead onto whichever lane player is aligned with
+                targetSide = playerState.pos.x > 0 ? 1 : 0;
+            }
+
+            const targetPanel = bridgeRows[nextRow].panels[targetSide];
+            playerState.targetRow = nextRow;
+            playerState.targetSide = targetSide;
+            playerState.targetJumpPos.set(targetPanel.x, 0, targetPanel.z);
+
+            audio.playJumpWhoosh();
+            updateTargetIndicators();
+        }
+
+        function resolvePlayerLanding() {
+            const landedRow = playerState.targetRow;
+            const landedSide = playerState.targetSide;
+
+            if (landedRow >= totalRows) {
+                // Safely reached Finish Platform!
+                playerState.currentRow = totalRows;
+                playerState.state = 'idle';
+                gameWon = true;
+                document.getElementById('hud-step').textContent = totalRows;
+                audio.playVictory();
+                syncLocalPlayerStateToRoom(true);
+
+                document.getElementById('win-time').textContent = formatTime(elapsedSeconds);
+                document.getElementById('win-falls').textContent = fallsCount;
+                document.getElementById('win-subtitle').textContent =
+                    `${localPlayerName} (#${localPlayerNumber}) crossed all ${totalRows} rows!`;
+                const winOverlay = document.getElementById('victory-overlay');
+                winOverlay.classList.remove('hidden');
+                winOverlay.classList.add('flex');
+                return;
+            }
+
+            const panel = bridgeRows[landedRow].panels[landedSide];
+            if (!panel.broken && panel.isTempered) {
+                // Safe tempered glass
+                playerState.currentRow = landedRow;
+                playerState.state = 'idle';
+                document.getElementById('hud-step').textContent = landedRow + 1;
+                audio.playTemperedLand();
+                updateTargetIndicators();
+                syncLocalPlayerStateToRoom(true);
+            } else {
+                // Fragile or already shattered glass -> fall & restart from start
+                shatterPanel(landedRow, landedSide, true);
+                if (!hostedBridgeMode) fallsCount++;
+                document.getElementById('hud-falls').textContent = fallsCount;
+                playerState.state = 'falling';
+                playerState.fallTimer = 0;
+                playerState.fallVelY = -2.2;
+                updateTargetIndicators();
+                syncLocalPlayerStateToRoom(true);
+            }
+        }
+
+        function updateAIPlayers(dt, elapsed) {
+            if (!gameStarted || currentRoomCode) return;
+
+            aiPlayers.forEach(ai => {
+                if (ai.state === 'eliminated' || ai.state === 'finished') {
+                    animateCharacterPose(ai.model, 'idle', elapsed);
+                    return;
+                }
+
+                if (ai.state === 'idle') {
+                    animateCharacterPose(ai.model, 'idle', elapsed);
+                    ai.timer -= dt;
+                    if (ai.timer <= 0) {
+                        const nextRow = ai.currentRow + 1;
+                        if (nextRow >= totalRows) {
+                            ai.targetRow = totalRows;
+                            ai.startJumpPos.copy(ai.pos);
+                            ai.targetJumpPos.set(ai.startX * 0.85, 0, finishPlatformZ + 1.2);
+                            ai.jumpTimer = 0;
+                            ai.state = 'jumping';
+                            return;
+                        }
+
+                        // AI remembers already broken panels and picks the remaining panel
+                        const row = bridgeRows[nextRow];
+                        let chosenSide = Math.random() < 0.5 ? 0 : 1;
+                        if (row.panels[0].broken && !row.panels[1].broken) chosenSide = 1;
+                        else if (row.panels[1].broken && !row.panels[0].broken) chosenSide = 0;
+
+                        ai.targetRow = nextRow;
+                        ai.targetSide = chosenSide;
+                        ai.startJumpPos.copy(ai.pos);
+                        ai.targetJumpPos.set(row.panels[chosenSide].x, 0, row.panels[chosenSide].z);
+                        ai.jumpTimer = 0;
+                        ai.state = 'jumping';
+                    }
+                } else if (ai.state === 'jumping') {
+                    ai.jumpTimer += dt;
+                    const t = Math.min(1, ai.jumpTimer / ai.jumpDuration);
+                    ai.pos.lerpVectors(ai.startJumpPos, ai.targetJumpPos, t);
+                    ai.pos.y = Math.sin(t * Math.PI) * 1.15;
+                    ai.model.root.position.copy(ai.pos);
+                    animateCharacterPose(ai.model, 'jumping', elapsed, t);
+
+                    if (t >= 1) {
+                        if (ai.targetRow >= totalRows) {
+                            ai.currentRow = totalRows;
+                            ai.state = 'finished';
+                            return;
+                        }
+                        const panel = bridgeRows[ai.targetRow].panels[ai.targetSide];
+                        if (!panel.broken && panel.isTempered) {
+                            ai.currentRow = ai.targetRow;
+                            ai.state = 'idle';
+                            ai.timer = 1.15 + Math.random() * 1.4;
+                        } else {
+                            shatterPanel(ai.targetRow, ai.targetSide, false);
+                            ai.state = 'falling';
+                            ai.fallVelY = -2.0;
+                        }
+                    }
+                } else if (ai.state === 'falling') {
+                    ai.fallVelY -= 25.0 * dt;
+                    ai.pos.y += ai.fallVelY * dt;
+                    ai.model.root.position.copy(ai.pos);
+                    ai.model.root.rotation.x += 2.5 * dt;
+                    animateCharacterPose(ai.model, 'falling', elapsed);
+
+                    if (ai.pos.y < -36) {
+                        // AI respawns back at start after a brief pause
+                        ai.currentRow = -1;
+                        ai.pos.set(ai.startX, 0, ai.startZ);
+                        ai.model.root.position.copy(ai.pos);
+                        ai.model.root.rotation.set(0, Math.PI, 0);
+                        ai.state = 'idle';
+                        ai.timer = 1.6 + Math.random();
+                    }
+                }
+            });
+        }
+
+        // ----------------------------------------------------------------------------
+        // Socket.IO owns player state and panel outcomes in Fi-chan matches.
+        function syncLocalPlayerStateToRoom() {}
+
+        function broadcastBrokenPanel() {}
+
+        // 7. 360-DEGREE CAMERA ORBIT CONTROLS, RAYCAST TAP & ARROW INPUTS
+        // ----------------------------------------------------------------------------
+        let cameraMode = 0; // 0 = Follow Behind, 1 = Elevated Overview, 2 = Close Cinematic
+        let camYaw = 0;     // Full 360-degree horizontal orbit angle around player
+        let camPitch = 0.36;
+        let isDraggingCamera = false;
+        let dragStartX = 0;
+        let dragStartY = 0;
+        let dragMovedDistance = 0;
+
+        const raycaster = new THREE.Raycaster();
+        const pointerNDC = new THREE.Vector2();
+
+        function handleCanvasPointerDown(clientX, clientY) {
+            isDraggingCamera = true;
+            dragStartX = clientX;
+            dragStartY = clientY;
+            dragMovedDistance = 0;
+        }
+
+        function handleCanvasPointerMove(clientX, clientY) {
+            if (!isDraggingCamera) return;
+            const dx = clientX - dragStartX;
+            const dy = clientY - dragStartY;
+            dragStartX = clientX;
+            dragStartY = clientY;
+            dragMovedDistance += Math.hypot(dx, dy);
+
+            camYaw -= dx * 0.0075;
+            camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.0055, 0.06, 1.35);
+        }
+
+        function handleCanvasPointerUp(clientX, clientY) {
+            isDraggingCamera = false;
+            // If user tapped a glass panel without dragging, jump directly to it
+            if (!fichanMode && dragMovedDistance < 10 && gameStarted && !gameWon && playerState.state === 'idle') {
+                pointerNDC.x = (clientX / window.innerWidth) * 2 - 1;
+                pointerNDC.y = -(clientY / window.innerHeight) * 2 + 1;
+                raycaster.setFromCamera(pointerNDC, camera);
+
+                const nextRow = playerState.currentRow + 1;
+                if (nextRow < totalRows && bridgeRows[nextRow]) {
+                    const meshes = bridgeRows[nextRow].panels.map(p => p.glassMesh);
+                    const hits = raycaster.intersectObjects(meshes, false);
+                    if (hits.length > 0) {
+                        const hitSide = hits[0].object.userData.side;
+                        initiatePlayerJump(hitSide === 0 ? 'left' : 'right');
+                    }
+                }
+            }
+        }
+
+        const domEl = renderer.domElement;
+        domEl.addEventListener('mousedown', e => handleCanvasPointerDown(e.clientX, e.clientY));
+        window.addEventListener('mousemove', e => handleCanvasPointerMove(e.clientX, e.clientY));
+        window.addEventListener('mouseup', e => {
+            if (isDraggingCamera) handleCanvasPointerUp(e.clientX, e.clientY);
+        });
+
+        domEl.addEventListener('touchstart', e => {
+            if (e.touches.length === 1) {
+                handleCanvasPointerDown(e.touches[0].clientX, e.touches[0].clientY);
+            }
+        }, { passive: true });
+
+        domEl.addEventListener('touchmove', e => {
+            if (isDraggingCamera && e.touches.length === 1) {
+                handleCanvasPointerMove(e.touches[0].clientX, e.touches[0].clientY);
+            }
+        }, { passive: true });
+
+        domEl.addEventListener('touchend', e => {
+            if (isDraggingCamera) {
+                const t = e.changedTouches[0];
+                handleCanvasPointerUp(t.clientX, t.clientY);
+            }
+        });
+
+        // Arrow-Only Button Controls
+        const btnLeft = document.getElementById('btn-jump-left');
+        const btnRight = document.getElementById('btn-jump-right');
+
+        btnLeft.addEventListener('click', () => requestPlayerJump(0));
+        btnRight.addEventListener('click', () => requestPlayerJump(1));
+
+        window.addEventListener('keydown', e => {
+            if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
+            if (fichanMode && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+                e.preventDefault();
+                const side = e.key === 'ArrowLeft' ? 0 : 1;
+                const button = side === 0 ? btnLeft : btnRight;
+                button.classList.add('active-key');
+                if (!e.repeat) requestPlayerJump(side);
+                return;
+            }
+            if (e.key === 'ArrowLeft') {
+                e.preventDefault();
+                btnLeft.classList.add('active-key');
+                initiatePlayerJump('left');
+            } else if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                btnRight.classList.add('active-key');
+                initiatePlayerJump('right');
+            } else if (e.key === 'ArrowDown') {
+                // Quick-look behind 180 degrees toggle
+                e.preventDefault();
+                camYaw += Math.PI;
+            }
+        });
+
+        window.addEventListener('keyup', e => {
+            if (fichanMode && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+                const button = e.key === 'ArrowLeft' ? btnLeft : btnRight;
+                button.classList.remove('active-key');
+                return;
+            }
+            if (e.key === 'ArrowLeft') btnLeft.classList.remove('active-key');
+            if (e.key === 'ArrowRight') btnRight.classList.remove('active-key');
+        });
+
+        // Header & Lobby UI Buttons
+        document.getElementById('btn-start-game').addEventListener('click', () => {
+            if (fichanMode) return;
+            audio.init();
+            const customName = document.getElementById('input-player-name').value.trim();
+            if (customName) {
+                localPlayerName = customName;
+                if (mainLabelEl && mainLabelEl.parentNode) mainLabelEl.parentNode.removeChild(mainLabelEl);
+                mainLabelEl = createFloatingLabelElement(localPlayerNumber, localPlayerName, true);
+            }
+            document.getElementById('start-overlay').classList.add('hidden');
+            gameStarted = true;
+            updateTargetIndicators();
+            showToast('Drag Screen 360° to Look Around • Arrows to Jump');
+        });
+
+        document.getElementById('btn-multiplayer-modal').addEventListener('click', () => {
+            document.getElementById('start-overlay').classList.remove('hidden');
+        });
+
+        document.getElementById('btn-camera').addEventListener('click', () => {
+            cameraMode = (cameraMode + 1) % 3;
+            if (cameraMode === 0) {
+                camPitch = 0.36;
+                showToast('Camera: 360° Follow');
+            } else if (cameraMode === 1) {
+                camPitch = 0.78;
+                showToast('Camera: High Aerial');
+            } else {
+                camPitch = 0.22;
+                showToast('Camera: Close Action');
+            }
+        });
+
+        document.getElementById('btn-sound').addEventListener('click', () => {
+            audio.init();
+            const isMuted = audio.toggleMute();
+            document.getElementById('icon-sound-on').classList.toggle('hidden', isMuted);
+            document.getElementById('icon-sound-off').classList.toggle('hidden', !isMuted);
+        });
+
+        function startFreshBridge(rowsCount) {
+            gameWon = false;
+            elapsedSeconds = 0;
+            fallsCount = 0;
+            document.getElementById('hud-timer').textContent = '00:00.0';
+            document.getElementById('hud-falls').textContent = '0';
+            document.getElementById('victory-overlay').classList.add('hidden');
+            document.getElementById('victory-overlay').classList.remove('flex');
+
+            if (!currentRoomCode) {
+                currentRoomSafeSides = null;
+            }
+            finishPlatformZ = buildBridge(rowsCount);
+            resetPlayerToStart(false);
+            spawnAICompetitors();
+        }
+
+        document.getElementById('btn-new-map').addEventListener('click', () => {
+            audio.init();
+            const rows = parseInt(document.getElementById('difficulty-select').value, 10) || 14;
+            startFreshBridge(rows);
+            showToast('New Glass Bridge Generated');
+        });
+
+        document.getElementById('difficulty-select').addEventListener('change', e => {
+            const rows = parseInt(e.target.value, 10) || 14;
+            startFreshBridge(rows);
+        });
+
+        document.getElementById('btn-play-again').addEventListener('click', () => {
+            audio.init();
+            const rows = parseInt(document.getElementById('difficulty-select').value, 10) || 14;
+            startFreshBridge(rows);
+        });
+
+        // ----------------------------------------------------------------------------
+        // 8. HELPERS & MAIN 60FPS ANIMATION LOOP
+        // ----------------------------------------------------------------------------
+        function formatTime(secs) {
+            const mins = Math.floor(secs / 60);
+            const rem = secs % 60;
+            return `${String(mins).padStart(2, '0')}:${rem < 10 ? '0' : ''}${rem.toFixed(1)}`;
+        }
+
+        const tempProjVec = new THREE.Vector3();
+        function updateFloatingLabel(worldPos, labelEl, visible = true) {
+            if (!labelEl) return;
+            if (!visible) {
+                labelEl.style.opacity = '0';
+                return;
+            }
+            tempProjVec.set(worldPos.x, worldPos.y + 2.45, worldPos.z);
+            tempProjVec.project(camera);
+
+            if (tempProjVec.z > 1) {
+                labelEl.style.opacity = '0';
+                return;
+            }
+
+            const sx = (tempProjVec.x * 0.5 + 0.5) * window.innerWidth;
+            const sy = (-tempProjVec.y * 0.5 + 0.5) * window.innerHeight;
+            labelEl.style.opacity = '1';
+            labelEl.style.left = `${sx}px`;
+            labelEl.style.top = `${sy}px`;
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // Initial World Setup
+        finishPlatformZ = buildBridge(fichanMode ? 16 : 14);
+        resetPlayerToStart(false);
+        if (fichanMode && !hostedBridgeMode) gameStarted = true;
+        if (!fichanMode) spawnAICompetitors();
+
+        const clock = new THREE.Clock();
+        const desiredCamPos = new THREE.Vector3();
+        const lookAtTarget = new THREE.Vector3();
+        let dragonCallTimer = 8.0;
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const dt = Math.min(clock.getDelta(), 0.05);
+            const elapsed = clock.elapsedTime;
+
+            // Drift Volumetric Clouds Gently Across Sky
+            clouds.forEach(c => {
+                c.mesh.position.x += c.speed * dt;
+                if (c.mesh.position.x > 130) c.mesh.position.x = -130;
+                if (c.mesh.position.x < -130) c.mesh.position.x = 130;
+            });
+
+            // Animate Soaring 3D Sky Dragons
+            dragonCallTimer -= dt;
+            if (dragonCallTimer <= 0) {
+                audio.playDistantDragonCall();
+                dragonCallTimer = 14 + Math.random() * 12;
+            }
+
+            skyDragons.forEach((d, idx) => {
+                const cfg = d.cfg;
+                const angle = elapsed * cfg.speed + cfg.phase;
+                const orbitX = Math.cos(angle) * cfg.radiusX;
+                const orbitZ = cfg.centerZ + Math.sin(angle) * cfg.radiusZ;
+                const orbitY = cfg.alt + Math.sin(elapsed * 1.1 + cfg.phase) * 2.4;
+
+                if (d.attackSwoop > 0 && d.attackTarget) {
+                    d.attackSwoop = Math.max(0, d.attackSwoop - dt * 0.42);
+                    const swoopWeight = Math.sin(d.attackSwoop * Math.PI);
+                    d.root.position.set(
+                        THREE.MathUtils.lerp(orbitX, d.attackTarget.x, swoopWeight),
+                        THREE.MathUtils.lerp(orbitY, d.attackTarget.y, swoopWeight),
+                        THREE.MathUtils.lerp(orbitZ, d.attackTarget.z - 2.2, swoopWeight)
+                    );
+                    d.root.lookAt(d.attackTarget.x, 0, d.attackTarget.z);
+                    // Dragon head is built along -Z, while Object3D.lookAt points +Z toward target
+                    d.root.rotateY(Math.PI);
+                } else {
+                    const nextAngle = angle + (cfg.speed >= 0 ? 0.04 : -0.04);
+                    const nextX = Math.cos(nextAngle) * cfg.radiusX;
+                    const nextZ = cfg.centerZ + Math.sin(nextAngle) * cfg.radiusZ;
+                    d.root.position.set(orbitX, orbitY, orbitZ);
+                    d.root.lookAt(nextX, orbitY, nextZ);
+                    // Rotate 180 degrees so the dragon's head (-Z) faces forward along its flight path
+                    d.root.rotateY(Math.PI);
+                }
+
+                // Wing Flap & Tail Undulation
+                const flap = Math.sin(elapsed * 4.4 + idx * 1.3);
+                d.leftWing.innerPivot.rotation.z = -flap * 0.42;
+                d.rightWing.innerPivot.rotation.z = flap * 0.42;
+                d.leftWing.outerPivot.rotation.z = -Math.sin(elapsed * 4.4 + idx * 1.3 - 0.5) * 0.35;
+                d.rightWing.outerPivot.rotation.z = Math.sin(elapsed * 4.4 + idx * 1.3 - 0.5) * 0.35;
+
+                d.tailSegments.forEach((seg, sIdx) => {
+                    seg.rotation.y = Math.sin(elapsed * 3.6 - sIdx * 0.55) * 0.16;
+                    seg.rotation.x = Math.cos(elapsed * 2.8 - sIdx * 0.45) * 0.08;
+                });
+            });
+
+            // Trigger Random Dragon Fire Above the Glass Bridge Near the Finish Line
+            if (gameStarted && !gameWon) {
+                const nearFinishThreshold = Math.max(2, Math.floor(totalRows * 0.55));
+                const anyPlayerNearFinish =
+                    playerState.currentRow >= nearFinishThreshold ||
+                    aiPlayers.some(ai => ai.currentRow >= nearFinishThreshold && ai.state !== 'falling');
+
+                if (anyPlayerNearFinish) {
+                    dragonFireCooldown -= dt;
+                    if (dragonFireCooldown <= 0) {
+                        const targetRowIdx = nearFinishThreshold + Math.floor(Math.random() * (totalRows - nearFinishThreshold));
+                        const targetRowZ = -(targetRowIdx + 1) * ROW_SPACING;
+                        spawnDragonFireAttack(targetRowZ);
+                        dragonFireCooldown = 3.6 + Math.random() * 2.4;
+                    }
+                }
+            }
+
+            updateDragonFireHazards(dt);
+
+            // Elapsed Timer
+            if (!fichanMode && gameStarted && !gameWon) {
+                elapsedSeconds += dt;
+                document.getElementById('hud-timer').textContent = formatTime(elapsedSeconds);
+            }
+
+            // Pulse Target Landing Markers & Main Player Foot Ring
+            const pulseAlpha = 0.35 + Math.sin(elapsed * 5.0) * 0.2;
+            landingMarkers.forEach(m => {
+                if (m.mesh.material.opacity > 0.01) {
+                    m.mesh.material.opacity = pulseAlpha;
+                }
+            });
+            if (mainChar.ringMesh) {
+                mainChar.ringMesh.scale.setScalar(1 + Math.sin(elapsed * 4.0) * 0.06);
+            }
+
+            // Update Local Player Movement & Physics
+            if (playerState.state === 'idle') {
+                mainChar.root.position.copy(playerState.pos);
+                mainChar.root.rotation.set(0, Math.PI, 0);
+                animateCharacterPose(mainChar, 'idle', elapsed);
+            } else if (playerState.state === 'jumping') {
+                playerState.jumpTimer += dt;
+                const t = Math.min(1, playerState.jumpTimer / playerState.jumpDuration);
+                playerState.pos.lerpVectors(playerState.startJumpPos, playerState.targetJumpPos, t);
+                playerState.pos.y = Math.sin(t * Math.PI) * 1.22;
+
+                // Slight body lean into jump direction
+                const dx = playerState.targetJumpPos.x - playerState.startJumpPos.x;
+                mainChar.root.rotation.y = Math.PI - dx * 0.14;
+                mainChar.root.position.copy(playerState.pos);
+                animateCharacterPose(mainChar, 'jumping', elapsed, t);
+                syncLocalPlayerStateToRoom(false);
+
+                if (t >= 1) {
+                    mainChar.root.rotation.y = Math.PI;
+                    resolvePlayerLanding();
+                }
+            } else if (playerState.state === 'falling') {
+                playerState.fallTimer += dt;
+                playerState.fallVelY -= 26.0 * dt;
+                playerState.pos.y += playerState.fallVelY * dt;
+                mainChar.root.position.copy(playerState.pos);
+                mainChar.root.rotation.x += 2.6 * dt;
+                animateCharacterPose(mainChar, 'falling', elapsed);
+                syncLocalPlayerStateToRoom(false);
+
+                // Once fallen deep into the clouds, cleanly restart at the starting platform
+                if (playerState.pos.y <= -36 || playerState.fallTimer >= 1.55) {
+                    resetPlayerToStart(true);
+                }
+            }
+
+            updateFloatingLabel(playerState.pos, mainLabelEl, true);
+
+            // Update AI Competitors & Remote Multiplayer Players
+            if (!fichanMode) updateAIPlayers(dt, elapsed);
+            aiPlayers.forEach(ai => {
+                updateFloatingLabel(ai.pos, ai.labelEl, ai.state !== 'eliminated');
+            });
+
+            remotePlayersMap.forEach(rp => {
+                if (rp.state === 'jumping') {
+                    rp.jumpTimer += dt;
+                    const t = Math.min(1, rp.jumpTimer / rp.jumpDuration);
+                    rp.pos.lerpVectors(rp.startJumpPos, rp.targetJumpPos, t);
+                    rp.pos.y = Math.sin(t * Math.PI) * 1.22;
+                    animateCharacterPose(rp.model, 'jumping', elapsed, t);
+                    if (t >= 1) {
+                        rp.currentRow = rp.lastJump.row;
+                        rp.state = rp.lastJump.safe ? 'idle' : 'falling';
+                        rp.fallTimer = 0;
+                        rp.fallVelY = -2.2;
+                    }
+                } else if (rp.state === 'falling') {
+                    rp.fallTimer += dt;
+                    rp.fallVelY -= 26.0 * dt;
+                    rp.pos.y += rp.fallVelY * dt;
+                    if (rp.fallTimer >= 1.55) rp.pos.y = Math.min(rp.pos.y, -36);
+                    animateCharacterPose(rp.model, 'falling', elapsed);
+                } else {
+                    rp.pos.lerp(rp.targetPos, 1 - Math.exp(-14 * dt));
+                    animateCharacterPose(rp.model, 'idle', elapsed);
+                }
+                rp.model.root.position.copy(rp.pos);
+                if (rp.state === 'falling') {
+                    rp.model.root.rotation.x += 2.5 * dt;
+                } else {
+                    rp.model.root.rotation.x = 0;
+                }
+                updateFloatingLabel(rp.pos, rp.labelEl, rp.pos.y > -35);
+            });
+
+            // Update Shattered Glass Shard Physics
+            for (let i = activeShards.length - 1; i >= 0; i--) {
+                const s = activeShards[i];
+                s.life -= dt;
+                s.vy -= 22 * dt;
+                s.mesh.position.x += s.vx * dt;
+                s.mesh.position.y += s.vy * dt;
+                s.mesh.position.z += s.vz * dt;
+                s.mesh.rotation.x += s.rx * dt;
+                s.mesh.rotation.y += s.ry * dt;
+                s.mesh.rotation.z += s.rz * dt;
+
+                if (s.life <= 0) {
+                    scene.remove(s.mesh);
+                    s.mesh.geometry.dispose();
+                    activeShards.splice(i, 1);
+                }
+            }
+
+            // Smooth 360-Degree Orbit Third-Person Camera around the Player
+            const camDist = cameraMode === 0 ? 8.6 : cameraMode === 1 ? 14.5 : 5.6;
+            const focusY = Math.max(playerState.pos.y, -10) + 1.35;
+            const horizDist = Math.cos(camPitch) * camDist;
+            const vertOffset = Math.sin(camPitch) * camDist;
+
+            desiredCamPos.set(
+                playerState.pos.x + Math.sin(camYaw) * horizDist,
+                focusY + vertOffset,
+                playerState.pos.z + Math.cos(camYaw) * horizDist
+            );
+            camera.position.lerp(desiredCamPos, 1 - Math.exp(-10 * dt));
+
+            lookAtTarget.set(playerState.pos.x, focusY, playerState.pos.z);
+            camera.lookAt(lookAtTarget);
+
+            renderer.render(scene, camera);
+        }
+
+        window.onload = function () {
+            animate();
+        };
+    </script>
+</body>
+</html>

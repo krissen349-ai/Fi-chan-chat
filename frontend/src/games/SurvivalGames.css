@@ -333,6 +333,7 @@
 
 .glass-bridge-shell { min-height: 560px; }
 .glass-scene-wrap { position: relative; flex: 1; min-height: 425px; overflow: hidden; background: #94c7dd; touch-action: none; }
+.glass-scene-wrap iframe { position: absolute; inset: 0; }
 .glass-scene { display: block; width: 100%; height: 100%; min-height: 425px; }
 .glass-scene-vignette { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg, rgba(4, 19, 38, 0.2), transparent 30%, transparent 76%, rgba(5, 15, 25, 0.35)); }
 .glass-progress { position: absolute; top: 16px; left: 50%; z-index: 2; display: grid; width: min(410px, 58%); gap: 6px; color: #f8fafc; font-size: 10px; font-weight: 800; text-align: center; text-shadow: 0 1px 5px #152b3b; transform: translateX(-50%); pointer-events: none; }
@@ -344,7 +345,6 @@
 .glass-sprint { background: linear-gradient(145deg, #fb923c, #c2410c); }
 .glass-sprint.is-active { filter: brightness(1.35); }
 .glass-jump { background: linear-gradient(145deg, #38bdf8, #1d4ed8); }
-.glass-spectator-banner { position: absolute; bottom: 20px; left: 50%; z-index: 3; padding: 10px 16px; border-radius: 999px; background: rgba(8, 15, 28, 0.78); color: #fff; font-size: 12px; font-weight: 800; transform: translateX(-50%); }
 .glass-render-error { display: grid; flex: 1; min-height: 280px; padding: 30px; place-items: center; color: #fecaca; text-align: center; }
 
 .survival-result-overlay { position: absolute; inset: 0; z-index: 10; display: grid; padding: 20px; place-items: center; background: rgba(3, 8, 16, 0.72); backdrop-filter: blur(7px); }

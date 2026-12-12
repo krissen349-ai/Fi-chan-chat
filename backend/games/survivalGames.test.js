@@ -46,33 +46,100 @@ test('a disconnected player forfeits after the reconnect grace period', () => {
   assert.equal(state.winner, 1);
 });
 
-test('Glass Bridge reveals only stepped-on panels and validates a safe crossing', () => {
+test('Glass Bridge reveals the selected panel and advances a safe jump', () => {
   const state = createSurvivalState(GLASS_BRIDGE, players, 1000, () => 0);
   state.safeSides[0] = 0;
   assert.equal('safeSides' in getPublicSurvivalState(state), false);
 
   const player = state.players[0];
-  player.z = 1.5;
-  setGlassBridgeInput(state, 0, { type: 'move', x: 0, z: 1 });
-  advanceGlassBridgeState(state, 1100);
+  assert.equal(setGlassBridgeInput(state, 0, { type: 'move', x: 0, z: 1 }, 1000), false);
+  assert.equal(setGlassBridgeInput(state, 0, { type: 'jump' }, 1000), false);
+  assert.equal(setGlassBridgeInput(state, 0, { type: 'jump-panel', side: 0 }, 1000), true);
 
   assert.equal(state.revealedPanels[0].safeSide, 0);
   assert.deepEqual(state.revealedPanels[0].brokenSides, []);
   assert.equal(player.progress, 1);
-  assert.equal(player.eliminated, false);
+  assert.equal(player.falls, 0);
+  assert.equal(player.jumping, true);
+  advanceGlassBridgeState(state, 1420);
+  assert.equal(player.jumping, false);
 });
 
-test('Glass Bridge eliminates a player who steps on a fragile panel', () => {
+test('Glass Bridge accepts a retry when the jump ends before the next timer tick', () => {
+  const state = createSurvivalState(GLASS_BRIDGE, players, 1000, () => 0);
+  state.safeSides[0] = 0;
+  state.safeSides[1] = 1;
+  const player = state.players[0];
+
+  assert.equal(setGlassBridgeInput(state, 0, { type: 'jump-panel', side: 0 }, 1000), true);
+  assert.equal(setGlassBridgeInput(state, 0, { type: 'jump-panel', side: 1 }, 1420), true);
+  assert.equal(player.lastJump.row, 1);
+  assert.equal(player.lastJump.side, 1);
+  assert.equal(player.jumping, true);
+});
+
+test('Glass Bridge respawns a player who jumps on fragile glass and keeps their fall count', () => {
   const state = createSurvivalState(GLASS_BRIDGE, players, 1000, () => 0);
   state.safeSides[0] = 0;
   const player = state.players[0];
-  player.x = 1;
-  player.z = 1.5;
-  setGlassBridgeInput(state, 0, { type: 'move', x: 0, z: 1 });
-  advanceGlassBridgeState(state, 1100);
+  assert.equal(setGlassBridgeInput(state, 0, { type: 'jump-panel', side: 1 }, 1000), true);
 
   assert.equal(state.revealedPanels[0].safeSide, 0);
   assert.deepEqual(state.revealedPanels[0].brokenSides, [1]);
-  assert.equal(player.eliminated, true);
+  assert.equal(player.progress, 0);
+  assert.equal(player.falls, 0);
+  assert.equal(player.falling, false);
+  assert.equal(setGlassBridgeInput(state, 0, { type: 'jump-panel', side: 0 }, 1200), false);
+
+  advanceGlassBridgeState(state, 1420);
+  assert.equal(player.falls, 1);
   assert.equal(player.falling, true);
+  assert.equal(player.respawnAt, 2970);
+  advanceGlassBridgeState(state, 2969);
+  assert.equal(player.falling, true);
+  advanceGlassBridgeState(state, 2970);
+
+  assert.equal(player.falling, false);
+  assert.equal(player.finished, false);
+  assert.equal(player.progress, 0);
+  assert.equal(player.falls, 1);
+  assert.equal(player.x, -0.75);
+  assert.equal(player.z, 2.2);
+  assert.equal('eliminated' in player, false);
+});
+
+test('Glass Bridge accepts a jump at the exact respawn time before the timer tick', () => {
+  const state = createSurvivalState(GLASS_BRIDGE, players, 1000, () => 0);
+  state.safeSides[0] = 0;
+  const player = state.players[0];
+
+  assert.equal(setGlassBridgeInput(state, 0, { type: 'jump-panel', side: 1 }, 1000), true);
+  advanceGlassBridgeState(state, 1420);
+  assert.equal(player.falling, true);
+  assert.equal(player.respawnAt, 2970);
+
+  assert.equal(setGlassBridgeInput(state, 0, { type: 'jump-panel', side: 0 }, 2970), true);
+  assert.equal(player.falling, false);
+  assert.equal(player.falls, 1);
+  assert.equal(player.progress, 1);
+  assert.equal(player.lastJump.row, 0);
+});
+
+test('Glass Bridge dragon fire respawns a player without eliminating them', () => {
+  const state = createSurvivalState(GLASS_BRIDGE, players, 1000, () => 0);
+  const player = state.players[0];
+
+  assert.equal(setGlassBridgeInput(state, 0, { type: 'fall' }, 1000), true);
+  assert.equal(setGlassBridgeInput(state, 0, { type: 'fall' }, 1100), false);
+  assert.equal(player.falls, 1);
+  assert.equal(player.falling, true);
+
+  advanceGlassBridgeState(state, 1699);
+  assert.equal(player.falling, true);
+  advanceGlassBridgeState(state, 1700);
+  assert.equal(player.falling, false);
+  assert.equal(player.progress, 0);
+  assert.equal(player.x, -0.75);
+  assert.equal(player.z, 2.2);
+  assert.equal('eliminated' in player, false);
 });

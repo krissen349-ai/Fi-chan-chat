@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import './GameModal.css';
 import GameFullscreenButton from './games/GameFullscreenButton';
-import GlassBridge from './games/GlassBridge';
+import GlassBridge from './games/GlassBridge3D';
 import RedLightGreenLight from './games/RedLightGreenLight';
 import { GAMES } from './games/gameCatalog';
 
@@ -800,7 +800,15 @@ const GameModal = ({ socket, currentUser, activeChat, onClose, gameSession, onSt
         <RedLightGreenLight gameState={gameState} playerIndex={playerIndex} onAction={sendAction} onClose={onClose} />
       );
       case 'glass-bridge': return (
-        <GlassBridge gameState={gameState} playerIndex={playerIndex} onAction={sendAction} onClose={onClose} />
+        <GlassBridge
+          gameState={gameState}
+          playerIndex={playerIndex}
+          onAction={sendAction}
+          onClose={onClose}
+          currentUser={currentUser}
+          activeChat={activeChat}
+          actionError={actionError}
+        />
       );
       default: return renderTicTacToe();
     }
